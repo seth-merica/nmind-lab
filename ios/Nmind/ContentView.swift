@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 /// Shown on screen so you can tell which build is on the phone. Kept here, not in the Xcode
 /// project file, so updates never touch the file that holds your signing settings.
 enum AppInfo {
-    static let version = "0.23"
+    static let version = "0.24"
 }
 
 enum Palette {
@@ -289,6 +289,20 @@ struct BookFeedPicker: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("SPEAKING").font(.caption2.weight(.semibold)).tracking(1.2).foregroundStyle(Palette.mist)
+                Spacer()
+                Toggle("Speaking", isOn: $book.speaking)
+                    .labelsHidden()
+                    .tint(Palette.teal)
+                    .disabled(book.isFeeding)
+            }
+            .accessibilityElement(children: .combine)
+            if !book.speaking {
+                Text("Speaking is off. Sessions play only the tones and music: no book voice, no book words in the tunnel and no quiz. Turn it on to choose a book feed.")
+                    .font(.caption).foregroundStyle(Palette.mist)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
             Text("BOOK FEED · TEST").font(.caption2.weight(.semibold)).tracking(1.2).foregroundStyle(Palette.mist)
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 4), spacing: 6) {
                 ForEach(BookFeed.Choice.allCases, id: \.self) { c in
@@ -304,6 +318,7 @@ struct BookFeedPicker: View {
                     .font(.caption).foregroundStyle(Palette.mist)
                     .fixedSize(horizontal: false, vertical: true)
                 ProofPanel(book: book, speed: speed)
+            }
             }
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.epub, .pdf, .plainText, .text]) { result in

@@ -21,6 +21,7 @@ final class BookFeed: ObservableObject {
     static let maxSpeed = 20.0
     private static let choiceKey = "nmind.bookfeed.choice.v1", customKey = "nmind.bookfeed.custom.v1"
     private static let bookKey = "nmind.bookfeed.book.v1"
+    private static let speakingKey = "nmind.voice.speaking.v1"
 
     enum Choice: String, CaseIterable {
         case off, a, b, c, d, e, chapter
@@ -50,6 +51,14 @@ final class BookFeed: ObservableObject {
     enum State { case off, waiting, feeding, paused, done }
     enum Event { case none, started, finished }
 
+    /// Speaking on or off. Off, a session plays only the tones and music: no book voice, no book
+    /// words in the tunnel, no samples. Saved between sessions.
+    @Published var speaking: Bool {
+        didSet {
+            UserDefaults.standard.set(speaking, forKey: BookFeed.speakingKey)
+            if !speaking { hush() }
+        }
+    }
     @Published var choice: Choice { didSet { UserDefaults.standard.set(choice.rawValue, forKey: BookFeed.choiceKey) } }
     /// E's saved speed
     @Published private(set) var customSpeed: Double
@@ -149,6 +158,7 @@ final class BookFeed: ObservableObject {
             default: choice = .off
             }
         }
+        speaking = d.object(forKey: BookFeed.speakingKey) as? Bool ?? true
         let cs = d.double(forKey: BookFeed.customKey)
         customSpeed = cs >= 1 ? min(BookFeed.maxSpeed, cs) : 8
         let id = d.string(forKey: BookFeed.bookKey) ?? BookShelf.builtInID
@@ -303,7 +313,7 @@ final class BookFeed: ObservableObject {
         fedSeconds = 0; level = 0; calmHeld = 0
         sessionChoice = choice
         let chunks = book.chunks
-        guard choice != .off, !chunks.isEmpty, !(choice == .chapter && book.chapter == nil) else {
+        guard speaking, choice != .off, !chunks.isEmpty, !(choice == .chapter && book.chapter == nil) else {
             sessionChoice = .off; state = .off; return
         }
         sessionSpeed = speed(for: choice)
@@ -617,6 +627,17 @@ final class BookFeed: ObservableObject {
         for s in streams where s.synth.isSpeaking { s.synth.stopSpeaking(at: .immediate) }
     }
 
+    /// Silences every voice at once: the session feed, a sample or the proof.
+    private func hush() {
+        sampleChant?.halt(); sampleChant = nil
+        if sampleSynth.isSpeaking { sampleSynth.stopSpeaking(at: .immediate) }
+        stopAudio()
+        if isFeeding || state == .waiting { state = .off; sessionChoice = .off }
+        level = 0
+        proofStage = nil; proofNumbers = ""
+        sound.sleepSoon()
+    }
+
     private func stopAudio() {
         for s in streams where s.synth.isSpeaking { s.synth.stopSpeaking(at: .immediate) }
         chant?.halt()
@@ -765,7 +786,7 @@ final class BookFeed: ObservableObject {
 
     /// A sample of a speed, as the session will sound, for about eight seconds.
     func runSample(speed s: Double) {
-        guard proofStage == nil, !isFeeding, !book.words.isEmpty else { return }
+        guard speaking, proofStage == nil, !isFeeding, !book.words.isEmpty else { return }
         Soundscape.shared.wake()
         let w = book.words
         if isChant(s) {
@@ -797,7 +818,7 @@ final class BookFeed: ObservableObject {
     /// The proof for a chant speed: the words of one sentence, each spoken whole at the voice's top
     /// rate, one after another with nothing overlapping; then the same sentence read at normal speed.
     func runProof(speed s: Double) {
-        guard proofStage == nil, !isFeeding, !book.words.isEmpty else { return }
+        guard speaking, proofStage == nil, !isFeeding, !book.words.isEmpty else { return }
         Soundscape.shared.wake()
         let w = book.words
         let start = sentenceStart(Int.random(in: 0..<max(1, w.count - 30)))
@@ -833,6 +854,7 @@ final class BookFeed: ObservableObject {
         c.make()
         // give the voice a moment to make the first words before the chant starts
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+            guard self.speaking else { c.halt(); self.sampleChant = nil; self.proofStage = nil; return }
             self.proofStage = stage
             snd.audioQ.async {
                 snd.styleBook(chant: true)
@@ -885,6 +907,7 @@ final class BookFeed: ObservableObject {
         let secs = min(longest, maxSeconds)
         let n = recs.count
         let g = gen
+        guard speaking else { proofStage = nil; return }
         proofStage = stage
         snd.audioQ.asyncAfter(deadline: .now() + 0.6) {
             snd.styleBook(chant: chant)
