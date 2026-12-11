@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 /// Shown on screen so you can tell which build is on the phone. Kept here, not in the Xcode
 /// project file, so updates never touch the file that holds your signing settings.
 enum AppInfo {
-    static let version = "0.24"
+    static let version = "0.25"
 }
 
 enum Palette {

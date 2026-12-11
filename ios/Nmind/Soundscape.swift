@@ -121,6 +121,9 @@ final class Soundscape {
     private func startEngine() {
         let s = AVAudioSession.sharedInstance()
         try? s.setCategory(.playback, mode: .default, options: [])
+        // a roomier audio buffer: the score is ambient, so a few milliseconds of delay cost nothing,
+        // and it keeps the sound from breaking up when the dive and the visuals both work hard
+        try? s.setPreferredIOBufferDuration(0.023)
         try? s.setActive(true)
         if node == nil {
             let sr = engine.outputNode.outputFormat(forBus: 0).sampleRate
@@ -178,9 +181,11 @@ final class Synth {
     private var gain = 0.0, f = 0.3, m = 0.0, d = 0.0, root = 73.42
     private var dr = 0.0, sg = 0.0, dk = 0.0, bright = 0.3
     // the pulse: a soft double beat, like a heart, that quickens and deepens as you dive
-    private var pulsePh = 0.0, kickT = 10.0, kickA = 0.0, kickPh = 0.0, clickN = 0.0
-    // the rush of air as you travel
-    private var windLP = 0.0, windBP = 0.0, windSwell = 0.0
+    private var pulsePh = 0.0, kickT = 10.0, kickA = 0.0, kickPh = 0.0, kickIn = 1.0
+    // the rush of air as you travel: noise through two gentle low-pass stages, so it whooshes, not hisses
+    private var windLP = 0.0, windLP2 = 0.0, windBP = 0.0, windSwell = 0.0
+    // the limiter on the whole mix: keeps the loudest moments clean instead of letting them crackle
+    private var limEnv = 0.0
     private var t = 0.0
     private var rng: UInt64 = 0x9E37_79B9_7F4A_7C15
 
@@ -215,6 +220,14 @@ final class Synth {
         let steps = [0, -5, 3, -2, 5, 0, 7, -3, 2, -4]
         let s = steps[((level % steps.count) + steps.count) % steps.count]
         return 73.42 * pow(2, Double(s) / 12)
+    }
+
+    /// Leaves anything below 0.7 untouched and bends only the top, so no level ever passes 0.98.
+    @inline(__always) static func soft(_ x: Double) -> Double {
+        let a = abs(x)
+        if a <= 0.7 { return x }
+        let y = 0.7 + 0.28 * tanh((a - 0.7) / 0.28)
+        return x < 0 ? -y : y
     }
 
     private func rand() -> Double {
@@ -346,26 +359,32 @@ final class Synth {
                 // the pulse: from 52 beats a minute at rest to about 92 deep in a dive
                 let bpm = 52 + 28 * dr + 12 * sg
                 pulsePh += bpm / 60 * inv
-                if pulsePh >= 1 { pulsePh -= 1; kickT = 0; kickA = 1 }
-                if kickT < 0.29 && kickT + inv >= 0.29 { kickT = 0.29; kickA = 0.62 }  // the second, softer beat
+                // each beat starts from silence over 3 ms with its wave at zero, so it thumps without a click
+                if pulsePh >= 1 { pulsePh -= 1; kickT = 0; kickA = 1; kickPh = 0; kickIn = 0 }
+                if kickT < 0.29 && kickT + inv >= 0.29 { kickT = 0.29; kickA = 0.62; kickPh = 0; kickIn = 0 }  // the second, softer beat
                 kickT += inv
+                kickIn = min(1, kickIn + inv / 0.003)
                 let kt = kickT >= 0.29 ? kickT - 0.29 : kickT
                 let kf = 46 + 80 * exp(-kt / 0.045)
                 kickPh += twoPi * kf * inv
                 if kickPh > twoPi { kickPh -= twoPi }
-                let kenv = kickA * exp(-kt / 0.2)
+                let kenv = kickA * exp(-kt / 0.2) * kickIn
                 let ks = sin(kickPh), kc = cos(kickPh)
-                clickN += (rand() * 2 - 1 - clickN) * 0.3
-                let kick = kenv * (ks + 0.7 * 2 * ks * kc + 0.45 * (3 * ks - 4 * ks * ks * ks)) + kickA * 0.25 * exp(-kt / 0.006) * clickN
+                // the knock at the front of the beat is a short high tone now, where it was a burst of noise
+                let knock = sin(kickPh * 6) * exp(-kt / 0.008)
+                let kick = kenv * (ks + 0.7 * 2 * ks * kc + 0.45 * (3 * ks - 4 * ks * ks * ks) + 0.18 * knock)
                 let kickGain = (0.05 + 0.28 * f) * (0.35 + 0.65 * dr) + 0.22 * sg
                 l += kick * kickGain; r += kick * kickGain
 
                 // the rush of air: noise that brightens and swells the faster you travel
+                // two low-pass stages keep the top end soft, so a fast dive roars rather than fizzes
                 let nz = rand() * 2 - 1
-                windLP += (nz - windLP) * (0.02 + 0.10 * dr + 0.08 * sg)
-                windBP += (windLP - windBP) * 0.01
-                let wind = (windLP - windBP) * (0.03 + 0.20 * dr * dr + 0.25 * sg + 0.3 * windSwell)
-                l += wind * 2.2; r += wind * 2.2 * (0.85 + 0.15 * sin(twoPi * t / 3.1))
+                let wc = 0.012 + 0.035 * dr + 0.03 * sg
+                windLP += (nz - windLP) * wc
+                windLP2 += (windLP - windLP2) * wc
+                windBP += (windLP2 - windBP) * 0.004
+                let wind = (windLP2 - windBP) * (0.03 + 0.20 * dr * dr + 0.25 * sg + 0.3 * windSwell)
+                l += wind * 6.0; r += wind * 6.0 * (0.85 + 0.15 * sin(twoPi * t / 3.1))
                 // a soft breath of filtered noise, swelling every nine seconds or so
                 let breath = 0.035 * (0.55 + 0.45 * sin(twoPi * t / 9.3)) * (1 - 0.4 * f)
                 lpL += (rand() * 2 - 1 - lpL) * 0.035
@@ -392,8 +411,16 @@ final class Synth {
                 if enabled < 0.5 { bl = 0; br = 0 }
                 l += bl * 2; r += br * 2
 
-                left?[i + j] = Float(tanh(l * 1.5) * 0.95)
-                right?[i + j] = Float(tanh(r * 1.5) * 0.95)
+                // a limiter keeps the loudest swells just under full scale: it turns the whole mix down by
+                // the little it needs, fast on the way up and slowly back, so the peaks stay round and loud
+                // instead of being squared off into crackle. A gentle curve catches anything left over.
+                l *= 1.5; r *= 1.5
+                let pk = max(abs(l), abs(r))
+                if pk > limEnv { limEnv += (pk - limEnv) * 0.25 } else { limEnv += (pk - limEnv) * 0.00005 }
+                let ceil = 0.9
+                let lg = limEnv > ceil ? ceil / limEnv : 1
+                left?[i + j] = Float(Synth.soft(l * lg))
+                right?[i + j] = Float(Synth.soft(r * lg))
             }
             i += n
         }
