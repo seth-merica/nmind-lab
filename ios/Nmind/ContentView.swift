@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 /// Shown on screen so you can tell which build is on the phone. Kept here, not in the Xcode
 /// project file, so updates never touch the file that holds your signing settings.
 enum AppInfo {
-    static let version = "0.25"
+    static let version = "0.26"
 }
 
 enum Palette {
@@ -23,6 +23,7 @@ enum Palette {
 /// Holds the drawing state between frames: the void's shader inputs and the eased look for each mode.
 final class DrawState {
     let field = VoidField()
+    let play = PlayScene()
     private var last: Date?
     private var alpha = 0.85, sat = 0.8
 
@@ -48,7 +49,14 @@ final class DrawState {
         let e = min(1, dt * 1.4)
         // the end of a timed session dims the void with the sound
         let dim = running ? 0.25 + 0.75 * fade : 1
-        alpha += (target.0 * dim - alpha) * e
+        // in Balloon and Heart the void sits further back, behind the scene
+        let back: Double
+        switch PlayStore.shared.mode {
+        case .tunnel: back = 1
+        case .balloon: back = running ? 0.6 : 1
+        case .heart: back = running ? 0.65 : 1
+        }
+        alpha += (target.0 * dim * back - alpha) * e
         sat += (target.1 - sat) * e
         return field.update(date: date, live: live, running: running, alpha: alpha, sat: sat, reduce: reduce)
     }
@@ -143,15 +151,12 @@ final class DrawState {
         // the target sits on the far end of the tunnel and wanders with it
         let c = CGPoint(x: size.width * live.tx, y: size.height * live.ty)
         let zr = min(size.width, size.height) * 0.1
-        let ring = Path(ellipseIn: CGRect(x: c.x - zr, y: c.y - zr, width: zr * 2, height: zr * 2))
-        ctx.stroke(ring, with: .color(Palette.foam.opacity(0.18)), lineWidth: 2)
-        var arc = Path()
-        arc.addArc(center: c, radius: zr, startAngle: .degrees(-90), endAngle: .degrees(-90 + max(0.1, F * 360)), clockwise: false)
-        ctx.stroke(arc, with: .color(Palette.teal.opacity(0.85)), style: StrokeStyle(lineWidth: 4, lineCap: .round))
+        // the ring and its arc turn from red through orange to green as focus deepens
+        FocusColor.ring(&ctx, at: c, radius: zr, F: F, fill: F)
         if live.steering {
             // a small dot in the ring shows your eyes have the wheel
             let d: CGFloat = 7
-            ctx.fill(Path(ellipseIn: CGRect(x: c.x - d / 2, y: c.y - d / 2, width: d, height: d)), with: .color(Palette.teal.opacity(0.9)))
+            ctx.fill(Path(ellipseIn: CGRect(x: c.x - d / 2, y: c.y - d / 2, width: d, height: d)), with: .color(FocusColor.color(F, opacity: 0.95)))
         }
     }
 }
@@ -176,8 +181,16 @@ struct ContentView: View {
                             .fill(Palette.bg)
                             .colorEffect(u.shader(size: geo.size))
                         Canvas { ctx, size in
+                            let pm = PlayStore.shared.mode
+                            if pm != .tunnel {
+                                drawState.play.drawBack(&ctx, size: size, engine: engine, mode: pm, field: drawState.field)
+                            }
                             drawState.drawBook(&ctx, size: size, engine: engine)
-                            drawState.drawMeter(&ctx, size: size, engine: engine)
+                            if pm == .tunnel {
+                                drawState.drawMeter(&ctx, size: size, engine: engine)
+                            } else {
+                                drawState.play.drawFront(&ctx, size: size, engine: engine, mode: pm)
+                            }
                         }
                     }
                 }
@@ -550,6 +563,7 @@ struct IntroCard: View {
     @ObservedObject var engine: Engine
     @ObservedObject var journey: Journey
     @Binding var soundOn: Bool
+    @ObservedObject private var play = PlayStore.shared
     private var record: Record { journey.record }
     private var lastDive: DiveSummary? { journey.lastDive }
 
@@ -575,6 +589,30 @@ struct IntroCard: View {
                 bullet("Sound follows you: it fills out as you focus and shimmers when you're mellow. A timed session fades out and ends on a soft bell. Turn your volume up.")
                 bullet("The pulse reading is a hint and needs light on your face.")
             }
+            VStack(alignment: .leading, spacing: 6) {
+                Text("PLAY").font(.caption2.weight(.semibold)).tracking(1.2).foregroundStyle(Palette.mist)
+                HStack(spacing: 6) {
+                    ForEach(PlayMode.allCases) { m in
+                        let on = play.mode == m
+                        Button(action: { play.mode = m }) {
+                            HStack(spacing: 5) {
+                                Image(systemName: m.icon).font(.caption)
+                                Text(m.title).font(.footnote.weight(on ? .semibold : .regular))
+                                    .lineLimit(1).minimumScaleFactor(0.7)
+                            }
+                            .foregroundStyle(on ? Palette.bg : Palette.foam)
+                            .frame(maxWidth: .infinity).padding(.vertical, 8)
+                            .background(Capsule().fill(on ? Palette.teal : Palette.current.opacity(0.45)))
+                        }
+                        .disabled(engine.running)
+                    }
+                }
+                Text(play.mode.blurb)
+                    .font(.footnote)
+                    .foregroundStyle(Palette.mist)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.top, 2)
             VStack(alignment: .leading, spacing: 6) {
                 Text("SESSION").font(.caption2.weight(.semibold)).tracking(1.2).foregroundStyle(Palette.mist)
                 HStack(spacing: 6) {
