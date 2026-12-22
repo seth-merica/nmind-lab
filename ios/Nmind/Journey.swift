@@ -50,12 +50,6 @@ struct SessionSummary {
     var pulseStart: Int?
     var pulseEnd: Int?
     var dives = 0
-    var bookSeconds = 0.0
-    var bookWords = 0
-    var bookMode = ""          // "Chant at 14x" or "Chapter in 3 minutes"
-    var bookTitle = ""
-    var quizLine: String?
-    var bookDetail: String?    // the 14x run's own account: words, speed, how it was reached
 }
 
 /// One message in the band under the centre target.
@@ -74,8 +68,11 @@ final class Journey: ObservableObject {
     @Published private(set) var record: Record
     @Published private(set) var lastDive: DiveSummary?
     @Published var summary: SessionSummary?
-    /// the book feed check, shown before the summary
-    @Published var quiz: BookQuiz?
+    /// the level being played, if any (nil in free play)
+    @Published private(set) var run: LevelRun?
+    /// the card shown when a level ends
+    @Published var levelResult: LevelResult?
+    private var wonClock = 0.0
     /// session length in minutes; 0 runs until you stop
     @Published var plannedMinutes: Int {
         didSet { UserDefaults.standard.set(plannedMinutes, forKey: Journey.minutesKey) }
@@ -162,7 +159,7 @@ final class Journey: ObservableObject {
         // the session clock runs on real time; a timed session fades over its last 20 seconds and ends itself
         elapsed += dt
         let total = Double(plannedMinutes) * 60
-        if plannedMinutes > 0 {
+        if run == nil && plannedMinutes > 0 {
             let left = max(0, total - elapsed)
             fade = min(1, left / Journey.fadeLen)
             let secs = Int(left.rounded(.up))
@@ -196,23 +193,23 @@ final class Journey: ObservableObject {
                 pulseEnd = h
             }
         }
-        // the book feed test, when it's switched on
-        let book = BookFeed.shared
-        let calmNow = reading && engine.live.F > 0.55 && (p.verdict == .mellow || p.verdict == .settling)
-        switch book.tick(dt: dt, reading: reading, calm: calmNow) {
-        case .started:
-            if book.sessionChoice == .chapter {
-                show(Banner(title: "Chapter", detail: "\(book.book.chapter?.title ?? "One chapter"), the whole of it in three minutes. Let it wash past.", tone: .info), for: 3)
-            } else if book.chant != nil {
-                show(Banner(title: "Chant \(speedLabel(book.speed))", detail: "\(book.book.title), every word in order. Let it pour past.", tone: .info), for: 3)
-            } else {
-                show(Banner(title: "Book feed \(speedLabel(book.speed))", detail: "\(book.book.title), from where you left off. Let the words come to you.", tone: .info), for: 4)
+        // a level: the ring fills while you're in the green; when it's full the level is won, the
+        // finish plays for a few seconds, and the session ends itself
+        if let r = run {
+            r.update(dt: dt, F: engine.live.F, reading: reading, mellow: p.verdict == .mellow)
+            if !r.won && r.goalMet {
+                r.wonAt = clock
+                wonClock = clock
+                Soundscape.shared.complete()
+                field.bloom()
+                field.reward(seconds: 8)
+                show(Banner(title: "Level \(r.level.n) complete", detail: "Let it settle for a moment.", tone: .reward), for: 4)
             }
-        case .finished:
-            show(Banner(title: book.sessionChoice == .chapter ? "Chapter complete" : "Book feed complete",
-                        detail: "A short quiz comes when you end the session. Stay as long as you like.", tone: .info), for: 4)
-        case .none:
-            break
+            if r.won && clock - wonClock > 3.2 {
+                engine.stop()
+                return
+            }
+            clockText = "Level \(r.level.n) · " + (r.level.hidden && !r.won ? r.level.name : "\(Int((r.progress * 100).rounded(.down)))%")
         }
 
         // dives: each one that starts gets its own rush of sound
@@ -220,8 +217,7 @@ final class Journey: ObservableObject {
         if live.dives > divesSeen { divesSeen = live.dives; Soundscape.shared.dive() }
         Soundscape.shared.update(focus: live.F, mellow: p.mellow, deep: VoidWorld.deep(field.Z),
                                  reading: reading, fade: fade,
-                                 drive: min(1, max(0, live.travel) / 0.5), surge: live.surge,
-                                 duck: book.level * (book.sessionLook == .clear ? 2 : 1.3))
+                                 drive: min(1, max(0, live.travel) / 0.5), surge: live.surge)
 
         // a new world
         if p.depth > level {
@@ -229,7 +225,8 @@ final class Journey: ObservableObject {
             field.bloom()
             Soundscape.shared.world(level)
             let name = "World \(level + 1) · \(VoidWorld.name(level))"
-            if level > record.deepest {
+            if run != nil {
+            } else if level > record.deepest {
                 let oldRank = record.rank
                 record.deepest = level
                 save()
@@ -249,7 +246,8 @@ final class Journey: ObservableObject {
         if steering && !wasSteering {
             steerCount += 1
             Soundscape.shared.steer()
-            if steerCount == 1 {
+            if run != nil {
+            } else if steerCount == 1 {
                 show(Banner(title: "You're steering", detail: "Look where you want to go. Tap a spot you're looking at to tune it.", tone: .info), for: 5)
             } else {
                 show(Banner(title: "Steering again", detail: "Your focus is back, so the center follows your eyes.", tone: .info), for: 3)
@@ -304,8 +302,8 @@ final class Journey: ObservableObject {
 
         // start a challenge when the time comes and you're settled in
         // no new challenge in the last minute and a quarter of a timed session
-        let roomLeft = plannedMinutes == 0 || total - elapsed > 75
-        if reading && roomLeft && !BookFeed.shared.isFeeding && p.verdict != .learning && sessionSeconds >= nextChallenge && clock >= bannerUntil {
+        let roomLeft = run != nil || plannedMinutes == 0 || total - elapsed > 75
+        if run == nil && reading && roomLeft && p.verdict != .learning && sessionSeconds >= nextChallenge && clock >= bannerUntil {
             start(heartOK: p.heart != nil, drop: p.heartDrop)
         }
     }
@@ -364,7 +362,6 @@ final class Journey: ObservableObject {
         active = nil
         nextChallenge = 30
         divesSeen = 0
-        BookFeed.shared.sessionBegan()
         banner = nil
         lastDive = nil
         wasSteering = false
@@ -374,18 +371,30 @@ final class Journey: ObservableObject {
         finishedOnTime = false; fadeShown = false
         fade = 1
         summary = nil
-        quiz = nil
+        levelResult = nil
         clockText = ""
+        if let r = run {
+            show(Banner(title: "Level \(r.level.n) · \(r.level.name)", detail: r.level.intro, tone: .info), for: 6)
+        }
         Soundscape.shared.begin()
     }
 
-    /// The quiz is done: its score goes on the summary.
-    func finishQuiz(correct: Int, total: Int) {
-        summary?.quizLine = "Quiz: \(correct) of \(total) right (guessing gets about \(total / 2))"
-        quiz = nil
+    /// Starts a level: the scene, the void's world and the sound are set for it, then the session runs.
+    func play(_ level: Level, engine: Engine, field: VoidField) {
+        run = LevelRun(level)
+        field.worldOffset = level.world
+        engine.start()
     }
 
-    func skipQuiz() { quiz = nil }
+    /// Starts free play: the tunnel, open-ended or timed, with challenges along the way.
+    func playFree(engine: Engine, field: VoidField) {
+        run = nil
+        field.worldOffset = 0
+        engine.start()
+    }
+
+    /// Clears the end-of-level card.
+    func dismissResult() { levelResult = nil }
 
     private func end() {
         active = nil
@@ -407,7 +416,14 @@ final class Journey: ObservableObject {
             record.lastDiveDay = today
         }
         save()
-        if sessionSeconds >= 20 {
+        if let r = run {
+            let improved = r.won ? LevelStore.shared.record(r.level.n, stars: r.stars, seconds: r.elapsed, share: r.share) : false
+            levelResult = LevelResult(level: r.level, won: r.won, stars: r.stars, improved: improved, seconds: r.elapsed,
+                                      share: r.share, bestRun: r.bestRun, progress: r.progress, collected: r.collected,
+                                      returns: r.returns)
+            if r.won { LevelStore.shared.selected = min(Levels.all.count, r.level.n + 1) }
+            run = nil
+        } else if sessionSeconds >= 20 {
             lastDive = DiveSummary(minutes: Int((sessionSeconds / 60).rounded()), world: sessionBest,
                                    cleared: cleared, newBest: sessionBest > startDeepest)
             summary = SessionSummary(seconds: elapsed, planned: plannedMinutes, completed: finishedOnTime,
@@ -416,17 +432,7 @@ final class Journey: ObservableObject {
                                      world: sessionBest, newBest: sessionBest > startDeepest, cleared: cleared,
                                      pulseStart: sessionSeconds >= 60 ? pulseStart : nil,
                                      pulseEnd: sessionSeconds >= 60 ? pulseEnd : nil,
-                                     dives: divesSeen,
-                                     bookSeconds: BookFeed.shared.fedSeconds, bookWords: BookFeed.shared.wordsFed,
-                                     bookMode: BookFeed.shared.sessionChoice == .chapter ? "Chapter in 3 minutes"
-                                         : "\(BookFeed.shared.chant != nil ? "Chant" : "Book feed") at \(speedLabel(BookFeed.shared.sessionSpeed))",
-                                     bookTitle: BookFeed.shared.book.title,
-                                     bookDetail: BookFeed.shared.report)
-        }
-        BookFeed.shared.sessionEnded()
-        if sessionSeconds >= 20, BookFeed.shared.fedSeconds >= 20 {
-            quiz = BookQuiz.make(feed: BookFeed.shared)
-            summary?.bookDetail = BookFeed.shared.report
+                                     dives: divesSeen)
         }
         fade = 1
         Soundscape.shared.end()

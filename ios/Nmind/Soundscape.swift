@@ -14,15 +14,6 @@ final class Soundscape {
 
     let engine = AVAudioEngine()
     private var node: AVAudioSourceNode?
-    // the book feed's chain: up to twelve voices, each on its own player and place in the stereo
-    // field, mixed together, softened and given a little room for the chant
-    static let maxVoices = 12
-    let bookPlayers: [AVAudioPlayerNode] = (0..<12).map { _ in AVAudioPlayerNode() }
-    var bookPlayer: AVAudioPlayerNode { bookPlayers[0] }
-    let bookBus = AVAudioMixerNode()
-    let bookEQ = AVAudioUnitEQ(numberOfBands: 1)
-    let bookReverb = AVAudioUnitReverb()
-    static let bookFormat = AVAudioFormat(standardFormatWithSampleRate: 22_050, channels: 1)!
     private let synth = Synth()
     private var stopWork: DispatchWorkItem?
     /// The audio session and engine are started and stopped here, off the main thread, so a slow
@@ -53,10 +44,9 @@ final class Soundscape {
 
     /// Called about four times a second with the live readings.
     func update(focus: Double, mellow: Double, deep: Double, reading: Bool, fade: Double,
-                drive: Double = 0, surge: Double = 0, duck: Double = 0) {
+                drive: Double = 0, surge: Double = 0) {
         synth.drive = max(0, min(1, drive))
         synth.surge = max(0, min(1, surge))
-        synth.duck = max(0, min(2, duck))      // up to 2 under Deep Listen, so the voice is clear
         synth.focus = max(0, min(1, focus))
         synth.mellow = max(0, min(1, mellow))
         synth.deep = max(0, min(1, deep))
@@ -73,36 +63,14 @@ final class Soundscape {
     /// A challenge cleared: a rising chime.
     func cleared() { synth.clearCount &+= 1 }
 
+    /// A level complete: a long rising arpeggio that rings out.
+    func complete() { synth.completeCount &+= 1 }
+
     /// A dive: the bass rises and a swell of air rushes past.
     func dive() { synth.diveCount &+= 1 }
 
     /// Your eyes took the wheel: one soft note.
     func steer() { synth.steerCount &+= 1 }
-
-    /// Runs on `audioQ`: the book's voices either plain and clear, or as a chant: a light low-pass
-    /// and a touch of a large room, so many voices blend into one low murmur.
-    func styleBook(chant: Bool) {
-        bookEQ.bands[0].bypass = !chant
-        bookReverb.wetDryMix = chant ? 30 : 0
-    }
-
-    /// Wake the audio without starting a dive (for the book feed proof on the start screen).
-    func wake() {
-        stopWork?.cancel()
-        stopWork = nil
-        audioQ.async { self.startEngine() }
-    }
-
-    /// Let the audio sleep again a little after the proof, unless a dive has started.
-    func sleepSoon() {
-        let w = DispatchWorkItem { [weak self] in
-            guard let self, self.synth.running == 0 else { return }
-            self.engine.pause()
-            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
-        }
-        stopWork = w
-        audioQ.asyncAfter(deadline: .now() + 4, execute: w)
-    }
 
     /// The dive is over: the score fades, a singing bowl rings out, then the audio sleeps.
     func end() {
@@ -138,24 +106,6 @@ final class Soundscape {
             engine.connect(n, to: engine.mainMixerNode, format: fmt)
             engine.mainMixerNode.outputVolume = 1
             node = n
-            let bf = Soundscape.bookFormat
-            let band = bookEQ.bands[0]
-            band.filterType = .lowPass
-            band.frequency = 3_200
-            band.bypass = true
-            bookReverb.loadFactoryPreset(.cathedral)
-            bookReverb.wetDryMix = 0
-            engine.attach(bookBus); engine.attach(bookEQ); engine.attach(bookReverb)
-            for (i, p) in bookPlayers.enumerated() {
-                engine.attach(p)
-                engine.connect(p, to: bookBus, fromBus: 0, toBus: i, format: bf)
-                p.volume = 0
-            }
-            if let stereo = AVAudioFormat(standardFormatWithSampleRate: bf.sampleRate, channels: 2) {
-                engine.connect(bookBus, to: bookEQ, format: stereo)
-                engine.connect(bookEQ, to: bookReverb, format: stereo)
-                engine.connect(bookReverb, to: engine.mainMixerNode, format: stereo)
-            }
         }
         if !engine.isRunning {
             engine.prepare()
@@ -170,34 +120,38 @@ final class Synth {
     // written by the main thread
     var enabled = 1.0, running = 0.0, reading = 0.0, fade = 1.0
     var focus = 0.3, mellow = 0.0, deep = 0.0
-    /// how fast you travel (0 to 1), whether a dive is on (0 to 1), and how much to make room for the book's voice
-    var drive = 0.0, surge = 0.0, duck = 0.0
+    /// how fast you travel (0 to 1) and whether a dive is on (0 to 1)
+    var drive = 0.0, surge = 0.0
     var rootHz = 73.42
-    var bloomCount = 0, clearCount = 0, steerCount = 0, endCount = 0, diveCount = 0
+    var bloomCount = 0, clearCount = 0, steerCount = 0, endCount = 0, diveCount = 0, completeCount = 0
 
     // audio thread state
     private(set) var sr = 48_000.0
-    private var seenBloom = 0, seenClear = 0, seenSteer = 0, seenEnd = 0, seenDive = 0
+    private var seenBloom = 0, seenClear = 0, seenSteer = 0, seenEnd = 0, seenDive = 0, seenComplete = 0
     private var gain = 0.0, f = 0.3, m = 0.0, d = 0.0, root = 73.42
-    private var dr = 0.0, sg = 0.0, dk = 0.0, bright = 0.3
+    private var dr = 0.0, sg = 0.0, bright = 0.3
     // the pulse: a soft double beat, like a heart, that quickens and deepens as you dive
     private var pulsePh = 0.0, kickT = 10.0, kickA = 0.0, kickPh = 0.0, kickIn = 1.0
-    // the rush of air as you travel: noise through two gentle low-pass stages, so it whooshes, not hisses
-    private var windLP = 0.0, windLP2 = 0.0, windBP = 0.0, windSwell = 0.0
+    // the rush of travel: a riser of pure tones (see render), swelling with each dive
+    private var windSwell = 0.0, airPh = 0.0
+    private static let airParts = 4
+    private var airA: UnsafeMutablePointer<Double>
+    private var airB: UnsafeMutablePointer<Double>
+    private var brPh1 = 0.0, brPh2 = 0.0, brPh3 = 0.0
     // the limiter on the whole mix: keeps the loudest moments clean instead of letting them crackle
-    private var limEnv = 0.0
+    private var limEnv = 0.0, limGain = 1.0
     private var t = 0.0
     private var rng: UInt64 = 0x9E37_79B9_7F4A_7C15
 
     /// sub, root, fifth, octave, ninth, twelfth
     private static let ratios: [Double] = [0.5, 1, 1.5, 2, 2.25, 3]
     private static let lfoPeriods: [Double] = [29, 11, 13, 17, 19, 23]
+    private static let arp: [Double] = [1, 5.0 / 4, 3.0 / 2, 2, 5.0 / 2]
     private static let pent: [Double] = [1, 9.0 / 8, 5.0 / 4, 3.0 / 2, 5.0 / 3, 2]
     private let voices = 6
     private var phA: UnsafeMutablePointer<Double>
     private var phB: UnsafeMutablePointer<Double>
     private var amp: UnsafeMutablePointer<Double>
-    private var lpL = 0.0, lpR = 0.0
 
     private struct Bell {
         var freq = 0.0, a = 0.0, tau = 1.0, p1 = 0.0, p2 = 0.0, pan = 0.5, ratio2 = 2.76, mix2 = 0.35
@@ -211,6 +165,8 @@ final class Synth {
         phB = .allocate(capacity: 6); phB.initialize(repeating: 0.25, count: 6)
         amp = .allocate(capacity: 6); amp.initialize(repeating: 0, count: 6)
         bells = .allocate(capacity: 16); bells.initialize(repeating: Bell(), count: 16)
+        airA = .allocate(capacity: 4); airA.initialize(repeating: 0, count: 4)
+        airB = .allocate(capacity: 4); airB.initialize(repeating: 0.5, count: 4)
     }
 
     func prepare(sampleRate: Double) { sr = sampleRate }
@@ -222,11 +178,12 @@ final class Synth {
         return 73.42 * pow(2, Double(s) / 12)
     }
 
-    /// Leaves anything below 0.7 untouched and bends only the top, so no level ever passes 0.98.
+    /// Leaves anything up to the limiter's ceiling (0.8) untouched and bends only a stray peak above
+    /// it, so nothing ever passes 0.98.
     @inline(__always) static func soft(_ x: Double) -> Double {
         let a = abs(x)
-        if a <= 0.7 { return x }
-        let y = 0.7 + 0.28 * tanh((a - 0.7) / 0.28)
+        if a <= 0.8 { return x }
+        let y = 0.8 + 0.18 * tanh((a - 0.8) / 0.18)
         return x < 0 ? -y : y
     }
 
@@ -254,7 +211,6 @@ final class Synth {
         d += (deep - d) * k
         dr += (drive - dr) * (1 - exp(-dt / 0.8))
         sg += (surge - sg) * (1 - exp(-dt / 0.6))
-        dk += (duck - dk) * (1 - exp(-dt / 1.0))
         bright = 0.25 + 0.4 * f + 0.45 * dr + 0.25 * sg
         windSwell *= exp(-dt / 2.5)
         root += (rootHz - root) * (1 - exp(-dt / 4))
@@ -291,6 +247,16 @@ final class Synth {
                 ring(r4 * 5.0 / 4, 0.06, tau: 2.5, delay: 0.16, pan: 0.5)
                 ring(r4 * 3.0 / 2, 0.06, tau: 3.0, delay: 0.32, pan: 0.65)
                 ring(r4 * 2, 0.05, tau: 4.0, delay: 0.5, pan: 0.5)
+            }
+        }
+        if completeCount != seenComplete {
+            seenComplete = completeCount
+            if on {
+                for n in 0..<Synth.arp.count {
+                    let q = Synth.arp[n]
+                    ring(r4 * q, 0.065, tau: 3.0 + 0.5 * Double(n), delay: 0.14 * Double(n), pan: 0.3 + 0.1 * Double(n))
+                }
+                ring(r4 / 2, 0.08, tau: 5.0, delay: 0.7, pan: 0.5)
             }
         }
         if steerCount != seenSteer {
@@ -331,6 +297,7 @@ final class Synth {
         let inv = 1.0 / sr
         let twoPi = 2.0 * Double.pi
         let block = 32
+        let relK = exp(-inv / 0.35), atkK = 1 - exp(-inv / 0.0007), relG = 1 - exp(-inv / 0.3)
         var i = 0
         while i < frames {
             control(Double(block) * inv)
@@ -354,7 +321,6 @@ final class Synth {
                     l += amp[v] * (0.65 * a + 0.35 * b)
                     r += amp[v] * (0.35 * a + 0.65 * b)
                 }
-                l *= 1 - 0.3 * dk; r *= 1 - 0.3 * dk
 
                 // the pulse: from 52 beats a minute at rest to about 92 deep in a dive
                 let bpm = 52 + 28 * dr + 12 * sg
@@ -376,21 +342,36 @@ final class Synth {
                 let kickGain = (0.05 + 0.28 * f) * (0.35 + 0.65 * dr) + 0.22 * sg
                 l += kick * kickGain; r += kick * kickGain
 
-                // the rush of air: noise that brightens and swells the faster you travel
-                // two low-pass stages keep the top end soft, so a fast dive roars rather than fizzes
-                let nz = rand() * 2 - 1
-                let wc = 0.012 + 0.035 * dr + 0.03 * sg
-                windLP += (nz - windLP) * wc
-                windLP2 += (windLP - windLP2) * wc
-                windBP += (windLP2 - windBP) * 0.004
-                let wind = (windLP2 - windBP) * (0.03 + 0.20 * dr * dr + 0.25 * sg + 0.3 * windSwell)
-                l += wind * 6.0; r += wind * 6.0 * (0.85 + 0.15 * sin(twoPi * t / 3.1))
-                // a soft breath of filtered noise, swelling every nine seconds or so
-                let breath = 0.035 * (0.55 + 0.45 * sin(twoPi * t / 9.3)) * (1 - 0.4 * f)
-                lpL += (rand() * 2 - 1 - lpL) * 0.035
-                lpR += (rand() * 2 - 1 - lpR) * 0.035
-                l += breath * lpL * 3
-                r += breath * lpR * 3
+                // The rush of travel, made only of tones (no noise, so it can never sound like static on a
+                // phone speaker): a Shepard riser, a stack of soft partials an octave apart that glide
+                // upward forever and fade in at the bottom as they fade out at the top, so it always
+                // feels like climbing. It rises faster and louder the faster you travel and in a dive.
+                let rise = 0.05 + 0.25 * dr + 0.35 * sg + 0.3 * windSwell
+                airPh += rise * inv / 8
+                if airPh >= 1 { airPh -= 1 }
+                let airAmp = 0.025 + 0.16 * dr * dr + 0.2 * sg + 0.22 * windSwell
+                var al = 0.0, ar = 0.0
+                for k in 0..<Synth.airParts {
+                    let pos = (Double(k) + airPh) / Double(Synth.airParts)      // 0 to 1 across the stack
+                    let fr = root * 2 * pow(2, pos * Double(Synth.airParts))     // about 150 Hz up to 2.3 kHz
+                    let env = 0.5 - 0.5 * cos(twoPi * pos)                        // silent at both ends
+                    airA[k] += twoPi * fr * 1.003 * inv
+                    airB[k] += twoPi * fr * 0.997 * inv
+                    if airA[k] > twoPi { airA[k] -= twoPi }
+                    if airB[k] > twoPi { airB[k] -= twoPi }
+                    al += env * (0.7 * sin(airA[k]) + 0.3 * sin(airB[k]))
+                    ar += env * (0.3 * sin(airA[k]) + 0.7 * sin(airB[k]))
+                }
+                let sway = 0.85 + 0.15 * sin(twoPi * t / 3.1)
+                l += al * airAmp * 0.55; r += ar * airAmp * 0.55 * sway
+                // a soft breath: a gentle choir of three close tones that swells every nine seconds or so
+                let breath = 0.03 * (0.55 + 0.45 * sin(twoPi * t / 9.3)) * (1 - 0.4 * f)
+                brPh1 += twoPi * root * 4 * inv; brPh2 += twoPi * root * 4 * 1.0045 * inv; brPh3 += twoPi * root * 6 * 0.998 * inv
+                if brPh1 > twoPi { brPh1 -= twoPi }
+                if brPh2 > twoPi { brPh2 -= twoPi }
+                if brPh3 > twoPi { brPh3 -= twoPi }
+                l += breath * (sin(brPh1) + 0.6 * sin(brPh3))
+                r += breath * (sin(brPh2) + 0.6 * sin(brPh3))
                 l *= gain; r *= gain
 
                 // bells ring past the end of a dive, so they follow only the sound switch
@@ -411,16 +392,18 @@ final class Synth {
                 if enabled < 0.5 { bl = 0; br = 0 }
                 l += bl * 2; r += br * 2
 
-                // a limiter keeps the loudest swells just under full scale: it turns the whole mix down by
-                // the little it needs, fast on the way up and slowly back, so the peaks stay round and loud
-                // instead of being squared off into crackle. A gentle curve catches anything left over.
+                // A limiter keeps the loudest swells just under full scale. The peak level is caught at
+                // once and released over a third of a second, and the gain itself glides (under a millisecond down,
+                // 300 ms back up), so it never wobbles at the speed of the sound wave, which is what
+                // turns loud bass into a buzz. A gentle curve catches anything left over.
                 l *= 1.5; r *= 1.5
                 let pk = max(abs(l), abs(r))
-                if pk > limEnv { limEnv += (pk - limEnv) * 0.25 } else { limEnv += (pk - limEnv) * 0.00005 }
-                let ceil = 0.9
-                let lg = limEnv > ceil ? ceil / limEnv : 1
-                left?[i + j] = Float(Synth.soft(l * lg))
-                right?[i + j] = Float(Synth.soft(r * lg))
+                limEnv = pk > limEnv ? pk : limEnv * relK
+                let ceil = 0.8
+                let want = limEnv > ceil ? ceil / limEnv : 1
+                limGain += (want - limGain) * (want < limGain ? atkK : relG)
+                left?[i + j] = Float(Synth.soft(l * limGain))
+                right?[i + j] = Float(Synth.soft(r * limGain))
             }
             i += n
         }

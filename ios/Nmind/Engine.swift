@@ -68,6 +68,19 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate {
     /// read by the canvas on the main thread
     var live = Live()
 
+    /// How the centre behaves, set by the level being played.
+    struct Guide: Equatable {
+        /// the centre stays at home (the balloon on the ground)
+        var holdHome = false
+        /// the eyes take the centre quickly and keep it while you're in view, focused or not
+        /// (flying the balloon, gathering lights in the tunnel)
+        var eyesLead = false
+        /// how far the centre wanders on its own (1 is normal)
+        var wander = 1.0
+    }
+    /// Change it from the main thread; it is copied to the face queue.
+    func setGuide(_ g: Guide) { queue.async { self.guide = g } }
+
     static var supported: Bool { ARFaceTrackingConfiguration.isSupported }
 
     private let session = ARSession()
@@ -105,6 +118,7 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate {
     private static let metresPerPoint = 0.000166                  // iPhone 17 Pro Max, about 460 ppi at 3x
     private let screenM = (w: 440 * Engine.metresPerPoint, h: 956 * Engine.metresPerPoint)
     private var wanderPhase = 0.0, wanderAmp = 0.0
+    private var guide = Guide()
     private var tx = 0.5, ty = Engine.homeY
     /// screen offset (right, down) in metres to gaze-hit offset in camera space: [a b; c d]
     private var gazeMap = (a: 0.0, b: 1.0, c: 1.0, d: 0.0)
@@ -128,6 +142,7 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate {
     private struct CalRun {
         var i = 0, time = 0.0, tries = 1
         var hx: [Double] = [], hy: [Double] = [], lid: [Double] = [], dist: [Double] = []
+        var bx: [Double] = [], by: [Double] = [], blid: [Double] = [], bdist: [Double] = []
         var rows: [CalibPlan.Row] = []
         var lastPub = 0.0, retries = 0
         var note = "", noteUntil = 0.0
@@ -385,21 +400,27 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate {
 
         // move the target, then take the gaze relative to it
         let learning = calm.out.learning
+        let gd = guide
         if mode == .reading && !learning && !steering { wanderPhase += dt }
-        wanderAmp += ((mode == .reading && !learning ? 1.0 : 0.0) - wanderAmp) * min(1, dt / 6)
+        let wanderWant = mode == .reading && !learning && !gd.holdHome ? gd.wander : 0.0
+        wanderAmp += (wanderWant - wanderAmp) * min(1, dt / (gd.holdHome ? 1.5 : 6))
         let w = wanderPhase * 2 * Double.pi
-        let wx = 0.5 + wanderAmp * (0.22 * sin(w / 27) + 0.06 * sin(w / 71 + 2.1))
-        let wy = Engine.homeY + wanderAmp * (0.09 * sin(w / 37 + 1.3) + 0.02 * sin(w / 53))
+        let wx = 0.5 + min(1.7, wanderAmp) * (0.22 * sin(w / 27) + 0.06 * sin(w / 71 + 2.1))
+        let wy = Engine.homeY + min(1.7, wanderAmp) * (0.09 * sin(w / 37 + 1.3) + 0.02 * sin(w / 53))
         let gm = gazeMap
 
         // steering: unlock after the map has learned and focus has held; hand back when focus drops
         let det = gm.a * gm.d - gm.b * gm.c
         let mapReady = cal != nil || (learnT > 15 && abs(det) > 0.08)
-        steerHold = (mode == .reading && !learning && F > 0.55) ? steerHold + dt : 0
+        // with eyesLead the eyes take over within a second and keep the centre while you're in view
+        let lead = gd.eyesLead && !gd.holdHome
+        steerHold = (mode == .reading && (!learning || lead) && F > (lead ? 0.4 : 0.55)) ? steerHold + dt : 0
         lowT = F < 0.4 ? lowT + dt : 0
         offT = mode != .reading ? offT + dt : 0
-        if !steering && mapReady && steerHold > 3 { steering = true; steerSeeded = false; steerBuf = [] }
-        if steering && (lowT > 4 || offT > 2.5 || learning) { steering = false }
+        if !steering && !gd.holdHome && (mapReady || lead && cal != nil) && steerHold > (lead ? 0.8 : 3) {
+            steering = true; steerSeeded = false; steerBuf = []
+        }
+        if steering && (gd.holdHome || (!lead && lowT > 4) || offT > 2.5 || (learning && !lead)) { steering = false }
 
         // a tap while steering: the eyes are on the tapped spot, so fit the map to it
         if let tp = tapAsked {
@@ -617,31 +638,62 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate {
 
     // MARK: calibration
 
-    /// One frame of the calibration: wait for the eyes to settle on the dot, then gather the raw
-    /// reading for a second and keep its median. After the last dot, fit and save.
+    /// One frame of the calibration. Each dot moves on as soon as the eyes have landed and the last
+    /// fifth of a second of readings agree, so steady eyes finish in about five seconds; a dot that
+    /// never settles moves on at its time limit with what it has. The last step reads the lids: wide
+    /// eyes for its first half, a squint for its second, all while looking at the middle.
     private func calibrationFrame(t: Double, dt: Double, hit: SIMD2<Double>?, lid: Double, dist: Double) {
         guard var r = calRun else { return }
         let st = CalibPlan.steps[r.i]
         r.time += dt
-        if r.time > st.settle, let h = hit {
-            r.hx.append(h.x); r.hy.append(h.y); r.lid.append(lid); r.dist.append(dist)
+        let med = CalibPlan.median
+        let home = st.x == 0.5 && st.y == Engine.homeY
+        func row(_ hx: [Double], _ hy: [Double], _ lids: [Double], _ ds: [Double]) -> CalibPlan.Row {
+            CalibPlan.Row(ox: (st.x - 0.5) * screenM.w, oy: (st.y - Engine.homeY) * screenM.h,
+                          hx: med(hx), hy: med(hy), lid: med(lids), dist: med(ds), center: home, relaxed: home && !st.lid)
         }
-        if r.time > st.settle + CalibPlan.collect {
-            let home = st.x == 0.5 && st.y == Engine.homeY
-            if r.hx.count >= 12 || (st.lid && r.retries >= 2) {
-                if r.hx.count >= 6 {
-                    let med = CalibPlan.median
-                    r.rows.append(CalibPlan.Row(ox: (st.x - 0.5) * screenM.w, oy: (st.y - Engine.homeY) * screenM.h,
-                                                hx: med(r.hx), hy: med(r.hy), lid: med(r.lid), dist: med(r.dist),
-                                                center: home, relaxed: home && !st.lid))
-                }
-                r.i += 1; r.time = 0; r.retries = 0
-            } else {
-                // too many blinks or lost frames: stay on this dot a little longer
-                r.time = st.settle; r.retries += 1
-                r.note = "Keep your eyes open on the dot"; r.noteUntil = t + 2
+        if st.lid {
+            // two halves; the first 0.4 s of each half lets the lids change shape
+            let half = CalibPlan.lidHalf
+            let phase = r.time - st.settle
+            if let h = hit, phase > 0.4 && phase < half || phase > half + 0.4 && phase < 2 * half {
+                if phase < half { r.hx.append(h.x); r.hy.append(h.y); r.lid.append(lid); r.dist.append(dist) }
+                else { r.bx.append(h.x); r.by.append(h.y); r.blid.append(lid); r.bdist.append(dist) }
             }
-            r.hx = []; r.hy = []; r.lid = []; r.dist = []
+            if r.time >= st.most {
+                if r.hx.count >= 6 { r.rows.append(row(r.hx, r.hy, r.lid, r.dist)) }
+                if r.bx.count >= 6 { r.rows.append(row(r.bx, r.by, r.blid, r.bdist)) }
+                r.i += 1; r.time = 0
+                r.hx = []; r.hy = []; r.lid = []; r.dist = []; r.bx = []; r.by = []; r.blid = []; r.bdist = []
+            }
+        } else {
+            if r.time > st.settle, let h = hit {
+                r.hx.append(h.x); r.hy.append(h.y); r.lid.append(lid); r.dist.append(dist)
+            }
+            let n = CalibPlan.steady
+            var done = false
+            if r.hx.count >= n {
+                let xs = r.hx.suffix(n), ys = r.hy.suffix(n)
+                if (xs.max()! - xs.min()!) < CalibPlan.spread && (ys.max()! - ys.min()!) < CalibPlan.spread {
+                    r.rows.append(row(Array(xs), Array(ys), Array(r.lid.suffix(n)), Array(r.dist.suffix(n))))
+                    done = true
+                }
+            }
+            if !done && r.time >= st.most {
+                if r.hx.count >= 6 {
+                    // never quite still: use the last half second of readings
+                    let k = min(r.hx.count, 30)
+                    r.rows.append(row(Array(r.hx.suffix(k)), Array(r.hy.suffix(k)), Array(r.lid.suffix(k)), Array(r.dist.suffix(k))))
+                    done = true
+                } else if r.retries < 2 {
+                    // too many blinks or lost frames: stay on this dot a little longer
+                    r.time = st.settle; r.retries += 1
+                    r.note = "Keep your eyes open on the dot"; r.noteUntil = t + 2
+                } else {
+                    done = true
+                }
+            }
+            if done { r.i += 1; r.time = 0; r.retries = 0; r.hx = []; r.hy = []; r.lid = []; r.dist = [] }
         }
         if r.i >= CalibPlan.steps.count {
             if let fitted = CalibPlan.fit(r.rows) {
@@ -657,7 +709,7 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate {
             }
             if r.tries < 2 {
                 r = CalRun(); r.tries = 2
-                r.note = "That didn't settle. Once more: keep your head still and move only your eyes."
+                r.note = "Once more: keep your head still and move only your eyes."
                 r.noteUntil = t + 4
             } else {
                 calRun = nil
@@ -674,13 +726,16 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate {
     }
 
     private func publishCalib(_ t: Double, note: String = "") {
-        guard let r = calRun, t - r.lastPub > 0.08 else { return }
+        guard let r = calRun, t - r.lastPub > 0.05 else { return }
         calRun?.lastPub = t
         let i = min(r.i, CalibPlan.steps.count - 1)
         let st = CalibPlan.steps[i]
-        let fill = min(1, r.time / (st.settle + CalibPlan.collect))
+        // the ring around the dot shows the whole calibration's progress
+        let fill = min(1, (Double(i) + min(1, r.time / st.most)) / Double(CalibPlan.steps.count))
+        var text = st.text
+        if st.lid && r.time - st.settle > CalibPlan.lidHalf { text = "Now squint a little" }
         let shown = !note.isEmpty ? note : (t < r.noteUntil ? r.note : "")
-        let d = CalibDot(x: st.x, y: st.y, text: st.text, note: shown, step: i, total: CalibPlan.steps.count, fill: fill)
+        let d = CalibDot(x: st.x, y: st.y, text: text, note: shown, step: i, total: CalibPlan.steps.count, fill: fill)
         DispatchQueue.main.async { if self.calibrating { self.calibDot = d } }
     }
 

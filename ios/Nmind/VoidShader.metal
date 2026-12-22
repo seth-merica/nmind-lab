@@ -2,28 +2,58 @@
 #include <SwiftUI/SwiftUI_Metal.h>
 using namespace metal;
 
-// Nmind void, drawn on the GPU for every pixel as a real 3D tunnel seen in perspective.
+// Nmind void: a kaleidoscope of light, drawn on the GPU for every pixel.
 //
-// The tunnel is a polygon tube (never six-sided) that you fly down. For each pixel the shader
-// finds the depth of the wall it sees: a wall at depth z appears at a screen distance f*R/z from
-// that section's centre. The tube bends: near sections are centred on the screen's home point,
-// far ones on the target, so the far end of the tunnel follows the target and the tunnel curves
-// toward it. The body of the tube follows a trailing copy of the target, so when the target
-// jumps (your eyes steer it) the light at the end snaps there and the tunnel sweeps round after. The wall carries a folded neon pattern (a kaleidoscopic IFS) in
-// panels that shrink with distance; ribs mark each panel row, walls are lit by a lamp at your
-// eye and fade into fog, and the light at the end sits on the target.
+// The look follows fractal-flame kaleidoscope art (Seth's reference video, Dec 22): thin threads
+// of light with bright cores and soft halos on a near-black ground, warm flame gradients, mirror
+// symmetry, and an endless zoom inward. Each pixel's angle is folded into a mirrored wedge
+// (never six-sided), its distance is gently compressed toward the edges, and the wedge point is
+// run through a short chain of the classic flame variations (swirl, sinusoidal, spherical). Where
+// the orbit passes close to a set of curves it lights up; the light is added in a flame gradient
+// and tone-mapped by its log density, the way flame renderers do, so dense places glow without
+// burning out. Two copies of the pattern an octave apart cross-fade forever, so you always travel
+// inward. The centre of the zoom sits on the target, and the outer part of the picture swings
+// after the trailing copy of it, so steering with your eyes bends the whole kaleidoscope.
 //
-// Safety: the app eases every input over a second or more and caps `flow` so each rib passes
-// a point at most 2.3 times a second (under the 3 a second limit). The heartbeat swell (one per beat, 35 to 180 a minute, so
-// under 3 a second) lifts brightness by at most about 22 percent, and the ripple is a moving ring.
+// Safety: no part of the picture flashes. The app eases every input over a second or more and
+// caps `flow`, so the zoom passes at most about one octave a second. The heartbeat swell (one per
+// beat, 35 to 180 a minute, so under 3 a second) lifts brightness by at most about 22 percent,
+// and the ripple is a moving ring.
 
-static float3 pal(float t) {
-    return 0.5 + 0.5 * cos(6.2831853 * (t + float3(0.0, 0.33, 0.67)));
+static float3 flamePal(float t) {
+    // a warm flame gradient that turns with the world's hue: violet, rose, amber, gold, cream
+    return 0.55 + 0.45 * cos(6.2831853 * (t + float3(0.0, 0.15, 0.30)));
 }
 
-static float3 neon(float t) {
-    float3 c = pal(t);
-    return c * c * 1.6;
+static float3 flame(float2 z, float seed, float time, float hue, float sharp, float detail, thread float &dens) {
+    float3 col = float3(0.0);
+    dens = 0.0;
+    for (int k = 0; k < 6; k++) {
+        float fk = float(k);
+        float r2 = dot(z, z);
+        float th = 0.5 * r2 + time * 0.03 + seed * 0.5 + fk * 0.45;
+        float s = sin(th), c = cos(th);
+        float2 sw = float2(z.x * c - z.y * s, z.x * s + z.y * c);                 // swirl
+        float2 sn = sin(z * 1.5 + float2(seed + fk * 0.9, seed * 1.3 - fk * 0.6)); // sinusoidal
+        float2 sp = z / (r2 + 0.3);                                                // spherical
+        float w1 = 0.5 + 0.4 * sin(seed * 1.1 + fk * 1.7);
+        float w2 = 0.5 + 0.4 * cos(seed * 0.7 + fk * 1.3);
+        z = sw * w1 * 0.95 + sn * (1.0 - w1) * 1.15 + sp * w2 * 0.45
+            + 0.28 * float2(sin(seed * 1.3 + fk * 2.1), cos(seed * 0.9 + fk * 1.7));
+        // threads: where the orbit passes near a wavy line or a ring
+        float t1 = abs(z.y + 0.3 * sin(2.1 * z.x + fk));
+        float t2 = abs(length(z) - 0.8 - 0.1 * fk);
+        float env = exp(-t1 * 2.2);
+        // fine silky strands bundled along the main threads
+        float strands = exp(-abs(sin(z.y * 9.0 + z.x * 1.7 + fk)) * sharp * 0.35) * env * 0.55 * detail;
+        float g = exp(-t1 * sharp) * 1.2 + strands + 0.45 * exp(-t2 * sharp * 1.4);
+        float veil = (0.03 * env + 0.06 * exp(-t1 * sharp * 0.12)) * (0.6 + 0.4 * detail);
+        float ci = hue + fk * 0.11 + 0.12 * sin(sqrt(r2) * 1.7 + seed);
+        float3 cc = pow(flamePal(ci), float3(1.8));
+        col += (g + veil) * cc;
+        dens += g + veil;
+    }
+    return col;
 }
 
 [[ stitchable ]] half4 nmindVoid(float2 position, half4 currentColor,
@@ -36,102 +66,67 @@ static float3 neon(float t) {
     float2 h = size * home;
     float zoom = 1.0 - 0.045 * beat;                 // the beat pulls you forward a touch
     float2 p = (position - h) / m * zoom;
-    float2 T = (target - home) * size / m;           // the far end, relative to home
-    float2 Tl = (lag - home) * size / m;             // the tunnel's body, trailing the far end
+    float2 T = (target - home) * size / m;           // where you look: the heart of the zoom
+    float2 Tl = (lag - home) * size / m;             // the outer picture trails it
 
-    const float f = 0.5, R = 1.0, zc = 1.6, zmax = 90.0;
-    float seg = 6.2831853 / max(folds, 3.0);
-    float hs = seg * 0.5;
-    float roll = time * 0.03;
-
-    // depth of the wall under this pixel, on a tube that bends toward the target
-    float z = 3.0, rp = 0.1, af = 0.0;
-    float2 d = p;
-    for (int i = 0; i < 7; i++) {
-        float bz = 1.0 - exp(-z / zc);
-        float fz = 1.0 - exp(-z / 6.0);
-        float2 c = Tl * bz + (T - Tl) * fz * fz;      // body swings after the far end
-        d = p - c;
-        float rr = length(d) + 1e-5;
-        float a = atan2(d.y, d.x) + roll;
-        af = abs(a - seg * floor(a / seg) - hs);     // angle from the nearest panel's normal
-        rp = rr * cos(af);                           // polygon cross-section
-        z = min(zmax, f * R / max(rp, 1e-4));
+    // the centre of the kaleidoscope: on the target near the middle, swinging after it further out
+    float2 c = T;
+    for (int i = 0; i < 2; i++) {
+        float k = smoothstep(0.0, 0.6, length(p - c));
+        c = mix(T, Tl, k);
     }
+    float2 d = p - c;
     float r = length(d) + 1e-5;
+    float seg = 6.2831853 / max(folds, 3.0);
+    float a = atan2(d.y, d.x) + time * 0.015;
+    float af = abs(a - seg * floor(a / seg) - seg * 0.5);   // mirrored wedge
+    float rc = r / (1.0 + 0.8 * r);                          // calmer toward the edges
+    float2 q0 = float2(rc * cos(af), rc * sin(af));
 
-    // wall coordinates: around the tube and along it. Panels are a little longer than wide.
-    float L = 3.2 * R * tan(hs);                     // panel length along the tube
-    float u = z / L + flow;                          // you move forward, so the wall comes at you
-    float v = af / hs;
-    float fu = fract(u);
-    float2 q = float2(v * 2.0 - 1.0, abs(fu - 0.5) * 4.0 - 1.0);
-    // pattern units per pixel, for smooth lines at every distance
-    float cppA = 4.0 * f * R / (L * rp * rp * m);
-    float cppV = 2.0 / (r * m * hs);
-    float cpp = max(cppA, cppV);
-    float detail = clamp(1.6 - cpp * 6.0, 0.0, 1.0);  // far panels fade to an even glow
-
-    float ang = 0.35 + 0.25 * sin(kseed) + 0.05 * sin(time * 0.1);
-    float ca = cos(ang), sa = sin(ang);
-    float2 off = float2(0.55 + 0.15 * cos(kseed * 1.7), 0.42 + 0.12 * sin(kseed * 0.9));
-    float sc = 1.45, s = 1.0;
-    float2 zz = q;
-    float3 pat = float3(0.0);
-    float width = mix(0.05, 0.022, F);
-    float w = max(width, cpp * 1.2);
-    for (int i = 0; i < 5; i++) {
-        float wt = clamp(iters - float(i), 0.0, 1.0);   // the last fold fades in, so nothing pops
-        if (wt <= 0.0) break;
-        zz = abs(zz) - off;
-        zz = float2(ca * zz.x - sa * zz.y, sa * zz.x + ca * zz.y) * sc;
-        s *= sc;
-        float dd = abs(abs(zz.x) + abs(zz.y) - 0.6) / s;
-        float g = exp(-dd / w) * (width / w) + 0.06 * mix(0.5, 1.0, F) * exp(-dd / (w * 5.0));
-        pat += g * neon(hue + float(i) * 0.31 + u * 0.015) * (0.9 - 0.12 * float(i)) * wt;
-        float jd = length(zz) / s;
-        float jw = mix(0.05, 0.08, F);
-        pat += exp(-(jd / jw) * (jd / jw)) * 0.5 * F * pow(pal(hue + 0.5 + float(i) * 0.13), 2.5) * 1.6 * wt;
+    float detail = clamp((iters - 1.0) / 2.5, 0.0, 1.0);
+    float3 col = float3(0.0);
+    float dens = 0.0, ws = 0.0;
+    for (int i = 0; i < 2; i++) {
+        // two copies an octave apart; as flow grows each one swells toward you and fades out
+        // just as the next one fades in, so the zoom never ends and never jumps
+        float L = fract(-flow * 0.22 + float(i) * 0.5);
+        float sc = exp2(L * 2.0) * 1.8;
+        float wl = sin(3.14159265 * L);
+        float wgt = wl * wl * wl * wl;
+        float sharp = min(mix(30.0, 55.0, F), m / (sc * 1.5));   // never thinner than a pixel
+        float dn;
+        float3 cl = flame(q0 * sc - float2(1.0, 0.0), kseed + float(i) * 0.7, time, hue, sharp, detail, dn);
+        col += cl * wgt;
+        dens += dn * wgt;
+        ws += wgt;
     }
-    float3 even = neon(hue + u * 0.015) * 0.18;
-    float3 wall = mix(even, pat, detail);
+    col /= max(ws, 1e-4);
+    dens /= max(ws, 1e-4);
 
-    // ribs across the tube at each panel row, and seams where the panels meet
-    float rw = max(0.035, cpp * 1.2);
-    float ringd = min(fu, 1.0 - fu) * 2.0;
-    float rib = exp(-ringd / rw);
-    float seam = exp(-((1.0 - v) * 2.0) / rw);
-    wall += rib * neon(hue + 0.5 + u * 0.03) * mix(0.45, 1.0, F);
-    wall += seam * 0.55 * neon(hue + 0.25) * mix(0.45, 1.0, F);
-    // the panel faces are slightly dished: brighter at their middles, darker by the seams
-    wall *= 0.65 + 0.35 * (1.0 - v * v);
+    // log-density tone mapping, as flame renderers do: dense light glows, never burns out
+    float lum = log(1.0 + dens * 1.6) / (dens + 1e-4);
+    float3 light = col * lum * mix(0.55, 1.25, F) * (1.0 + 0.22 * beat) * bright;
+    // the outer edge falls back into the dark, like the far rim of a scope
+    light *= 0.5 + 0.5 * exp(-r * 1.0);
 
-    // light: a lamp at your eye lights the near walls; fog swallows the far ones
-    float lamp = R / sqrt(R * R + z * z * 0.35);
-    float fog = exp(-z * mix(0.12, 0.05, deep));     // deeper worlds let you see further
-    float3 light = wall * (0.06 + 1.1 * lamp) * fog;
-    // the far end glows with the world's color, so depth reads as distance into light
-    float far = 1.0 - fog;
-    light += far * far * neon(hue + 0.08) * 0.22 * mix(0.6, 1.0, F);
-    light *= mix(0.35, 1.0, F) * (1.0 + 0.22 * beat) * bright;
-
-    // the light at the end of the tunnel, on the target. It swells with each heartbeat and
-    // grows as your heart slows.
+    // the light at the far end, on the target. It swells with each heartbeat and grows as your
+    // heart slows.
     float rt = length(p - T);
-    float coreR = mix(0.022, 0.075, deep * F) * (1.0 + 0.35 * beat) * (1.0 + 0.6 * heartCalm);
+    float coreR = mix(0.03, 0.075, deep * F) * (1.0 + 0.35 * beat) * (1.0 + 0.6 * heartCalm);
     float cr = rt / coreR;
-    light += exp(-cr * cr) * mix(0.3, 1.25, max(deep * F, 0.3 * heartCalm)) * (1.0 + 0.5 * beat)
-             * float3(1.0, 0.9, 0.88) * bright;
+    light += exp(-cr * cr) * mix(0.35, 1.2, max(deep * F, 0.3 * heartCalm)) * (1.0 + 0.5 * beat)
+             * float3(1.0, 0.92, 0.85) * bright;
 
     // one soft ripple rolls out from the light on every beat
     float wr = mix(0.03, 0.75, beatPhase);
     float rd = (rt - wr) / mix(0.012, 0.05, beatPhase);
     float fade = (1.0 - beatPhase) * (1.0 - beatPhase);
-    light += exp(-rd * rd) * fade * 0.55 * ripple * float3(1.0, 0.55, 0.75) * bright;
+    light += exp(-rd * rd) * fade * 0.45 * ripple * float3(1.0, 0.6, 0.72) * bright;
 
     float gray = (light.r + light.g + light.b) / 3.0;
     light = mix(light, float3(gray), clamp(wash, 0.0, 1.0));
-    float3 outc = 1.0 - exp(-light * mix(0.9, 1.6, F));
+    float3 outc = 1.0 - exp(-light * 1.6);
+    outc = pow(outc, float3(1.35));
     float3 bg = float3(6.0, 6.0, 20.0) / 255.0;
     outc = bg + outc * (1.0 - bg);
     return half4(half3(outc), 1.0h);

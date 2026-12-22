@@ -49,21 +49,27 @@ enum CalibPlan {
     struct Step {
         let x: Double, y: Double
         let text: String
-        /// true when the eyes stay on the middle and only the lids change
+        /// true when the eyes stay on the middle and only the lids change (wide, then squint)
         let lid: Bool
+        /// the eyes need at least this long to land on the dot before readings count
         let settle: Double
+        /// the step moves on by this time even if the readings never held still
+        let most: Double
     }
 
-    static let collect = 1.1
+    /// A step is done as soon as this many readings in a row agree (a fifth of a second at 60 a second)
+    static let steady = 12
+    /// and agree to within this much, in metres on the screen
+    static let spread = 0.0045
+    /// the lid step: wide for the first half, squint for the second
+    static let lidHalf = 1.1
     static let steps: [Step] = [
-        Step(x: 0.5, y: Engine.homeY, text: "Look at the dot. Keep your head still and move only your eyes.", lid: false, settle: 1.6),
-        Step(x: 0.15, y: 0.13, text: "Follow the dot with your eyes", lid: false, settle: 0.9),
-        Step(x: 0.85, y: 0.13, text: "Follow the dot with your eyes", lid: false, settle: 0.9),
-        Step(x: 0.85, y: 0.87, text: "Follow the dot with your eyes", lid: false, settle: 0.9),
-        Step(x: 0.15, y: 0.87, text: "Follow the dot with your eyes", lid: false, settle: 0.9),
-        Step(x: 0.5, y: Engine.homeY, text: "Back to the middle, eyes relaxed", lid: false, settle: 1.0),
-        Step(x: 0.5, y: Engine.homeY, text: "Stay on the dot and open your eyes wide", lid: true, settle: 1.3),
-        Step(x: 0.5, y: Engine.homeY, text: "Stay on the dot and squint a little", lid: true, settle: 1.3),
+        Step(x: 0.5, y: Engine.homeY, text: "Look at the dot. Move only your eyes.", lid: false, settle: 0.5, most: 1.8),
+        Step(x: 0.15, y: 0.13, text: "Follow the dot", lid: false, settle: 0.35, most: 1.3),
+        Step(x: 0.85, y: 0.13, text: "Follow the dot", lid: false, settle: 0.35, most: 1.3),
+        Step(x: 0.85, y: 0.87, text: "Follow the dot", lid: false, settle: 0.35, most: 1.3),
+        Step(x: 0.15, y: 0.87, text: "Follow the dot", lid: false, settle: 0.35, most: 1.3),
+        Step(x: 0.5, y: Engine.homeY, text: "On the dot: open your eyes wide", lid: true, settle: 0.3, most: 2 * lidHalf + 0.3),
     ]
 
     /// Median of a list (the middle value), robust to a stray frame or a half blink.

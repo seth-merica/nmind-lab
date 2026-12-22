@@ -3,10 +3,11 @@ import SwiftUI
 fileprivate func cl(_ x: Double, _ a: Double = 0, _ b: Double = 1) -> Double { min(b, max(a, x)) }
 fileprivate func mix(_ a: Double, _ b: Double, _ t: Double) -> Double { a + (b - a) * t }
 fileprivate func smooth(_ t: Double) -> Double { let x = cl(t); return x * x * (3 - 2 * x) }
+fileprivate func frac(_ x: Double) -> Double { x - floor(x) }
 
-/// The ways to play. All of them read the same focus and calm from your eyes and face, keep the
-/// same sound and book feed, and put the thing you look at on the centre target, so steering
-/// with your eyes and the focus lock work the same everywhere.
+/// The three ways to play. All of them read the same focus and calm from your eyes and face and
+/// keep the same sound, and the thing you look at always sits on the centre target, so the focus
+/// lock and steering with your eyes work the same everywhere.
 enum PlayMode: String, CaseIterable, Identifiable {
     case tunnel, balloon, heart
     var id: String { rawValue }
@@ -26,40 +27,19 @@ enum PlayMode: String, CaseIterable, Identifiable {
         case .heart: return "heart.fill"
         }
     }
-
-    var blurb: String {
-        switch self {
-        case .tunnel: return "Travel into the void. Mellow calm carries you deeper."
-        case .balloon: return "Focus fills the balloon and lifts it off the ground. Once it's up, deep focus flies it, and your eyes steer."
-        case .heart: return "Focus grows the heart. Hold it until it fills the ring and bursts, then a new one starts."
-        }
-    }
 }
 
-/// The chosen play mode, saved between launches.
-final class PlayStore: ObservableObject {
-    static let shared = PlayStore()
-    private static let key = "nmind.play.mode.v1"
-
-    @Published var mode: PlayMode {
-        didSet { UserDefaults.standard.set(mode.rawValue, forKey: PlayStore.key) }
-    }
-
-    private init() {
-        mode = PlayMode(rawValue: UserDefaults.standard.string(forKey: PlayStore.key) ?? "") ?? .tunnel
-    }
-}
-
-/// The centre's colour: red when focus is low, through orange, to green at full focus.
+/// The centre's colour, which matches the level's zones: red below about 0.45 focus, orange around
+/// 0.6, and green from 0.72, where the ring fills at full rate.
 enum FocusColor {
+    static let red = (0.93, 0.24, 0.24), orange = (0.98, 0.58, 0.16), green = (0.26, 0.88, 0.46)
+
     static func rgb(_ F: Double) -> (Double, Double, Double) {
-        let t = cl((F - 0.25) / 0.6)
-        let red = (0.93, 0.24, 0.24), orange = (0.98, 0.58, 0.16), green = (0.26, 0.88, 0.46)
-        if t < 0.5 {
-            let k = smooth(t / 0.5)
+        if F <= 0.6 {
+            let k = smooth((F - 0.45) / 0.15)
             return (mix(red.0, orange.0, k), mix(red.1, orange.1, k), mix(red.2, orange.2, k))
         }
-        let k = smooth((t - 0.5) / 0.5)
+        let k = smooth((F - 0.6) / 0.12)
         return (mix(orange.0, green.0, k), mix(orange.1, green.1, k), mix(orange.2, green.2, k))
     }
 
@@ -68,302 +48,503 @@ enum FocusColor {
         return Color(red: c.0, green: c.1, blue: c.2).opacity(opacity)
     }
 
-    /// The centre target's ring and focus arc, in the focus colour.
-    static func ring(_ ctx: inout GraphicsContext, at c: CGPoint, radius r: CGFloat, F: Double, fill: Double, glow: Bool = true) {
-        let col = FocusColor.color(F)
-        if glow {
-            ctx.fill(Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2)),
-                     with: .radialGradient(Gradient(colors: [col.opacity(0.0), col.opacity(0.10)]),
-                                           center: c, startRadius: r * 0.3, endRadius: r))
+    /// The centre's ring in the focus colour, with an arc for `fill` (0 to 1). At 1 the arc closes
+    /// into a whole circle.
+    static func ring(_ ctx: inout GraphicsContext, at c: CGPoint, radius r: Double, F: Double, fill: Double,
+                     glow: Double = 0.1, width: Double = 4, showArc: Bool = true) {
+        let col = color(F)
+        let box = CGRect(x: Double(c.x) - r, y: Double(c.y) - r, width: r * 2, height: r * 2)
+        if glow > 0 {
+            ctx.fill(Path(ellipseIn: box.insetBy(dx: -r * 0.25, dy: -r * 0.25)),
+                     with: .radialGradient(Gradient(colors: [col.opacity(0), col.opacity(glow), col.opacity(0)]),
+                                           center: c, startRadius: r * 0.35, endRadius: r * 1.25))
         }
-        let ring = Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2))
-        ctx.stroke(ring, with: .color(col.opacity(0.28)), lineWidth: 2)
+        ctx.stroke(Path(ellipseIn: box), with: .color(col.opacity(0.3)), lineWidth: 2)
+        guard showArc else { return }
+        let f = cl(fill)
+        if f >= 0.999 {
+            ctx.stroke(Path(ellipseIn: box), with: .color(col.opacity(0.95)), lineWidth: width)
+            return
+        }
         var arc = Path()
-        let steps = 64
-        let sweep = max(0.003, cl(fill)) * 2 * Double.pi
+        let steps = 72
+        let sweep = max(0.004, f) * 2 * Double.pi
         for i in 0...steps {
             let a = -Double.pi / 2 + sweep * Double(i) / Double(steps)
-            let p = CGPoint(x: c.x + r * CGFloat(cos(a)), y: c.y + r * CGFloat(sin(a)))
+            let p = CGPoint(x: Double(c.x) + r * cos(a), y: Double(c.y) + r * sin(a))
             if i == 0 { arc.move(to: p) } else { arc.addLine(to: p) }
         }
-        ctx.stroke(arc, with: .color(col.opacity(0.9)), style: StrokeStyle(lineWidth: 4, lineCap: .round))
+        ctx.stroke(arc, with: .color(col.opacity(0.92)), style: StrokeStyle(lineWidth: width, lineCap: .round))
+    }
+
+    /// Free play's meter: focus shown so that full focus reads as a closed ring. Focus eases toward
+    /// its target and never quite reaches 1, so 0.9 and above counts as full.
+    static func display(_ F: Double) -> Double {
+        let v = cl((F - 0.2) / 0.7)
+        return v > 0.97 ? 1 : v
     }
 }
 
-/// The Balloon and Heart scenes: their state, frame by frame, and their drawing.
+/// Everything drawn over the void during a session: the centre ring and its level meter, the
+/// balloon's sky and flight, the heart, lanterns, gates and lights, and the short caption.
 final class PlayScene {
     private var last = 0.0
     private var wasRunning = false
-    private var t = 0.0
+    private(set) var t = 0.0
     // the centre target, eased at the frame rate like the tunnel's far end
     private var cx = 0.5, cy = Engine.homeY
+    private var fillShown = 0.0
+    private var lastReturns = 0
+    private var wonSeen = false, wonT = -100.0
+    private var depthShown = 0.0
 
     // balloon
-    private var lift = 0.0, liftShown = 0.0
-    private var aloft = false
-    private var sag = 0.0
-    private var speed = 0.0
-    private var dist = 0.0, scroll = 0.0
-    private var alt = 0.0
-    private var nextKm = 1.0
-    private var lean = 0.0
-    private var lastX = 0.5
-    private var flights = 0
-    private var liftedAt = -100.0
+    private var heat = 0.0, lift = 0.0, liftShown = 0.0
+    private var aloft = false, liftedAt = -100.0
+    private var speed = 0.0, dist = 0.0, scroll = 0.0, alt = 0.0
+    private var lean = 0.0, lastX = 0.5, gust = 0.0
+    private var aloftTime = 0.0, nextSpawn = 0.0
+    private var spawnedLanterns = 0, spawnedGates = 0
+    private var gotLanterns = 0, gotGates = 0
+
+    private struct Thing {
+        enum Kind { case lantern, gate, orb }
+        let kind: Kind
+        var x: Double, y: Double
+        let born: Double
+        let seed: Double
+        var state = 0            // 0 waiting, 1 gathered, 2 missed
+        var doneAt = 0.0
+    }
+    private var things: [Thing] = []
+
+    // tunnel lights
+    private var spawnedOrbs = 0
+    private var readingTime = 0.0
 
     // heart
-    private var grow = 0.0, growShown = 0.0
-    private var restUntil = 0.0
-    private var burstAt = -100.0
-    private var bursts = 0
+    private var charge = 0.0, size = 0.0, sizeShown = 0.0
+    private var restUntil = 0.0, burstAt = -100.0
     private var beat = 0.0
+    private var heartC = CGPoint.zero
+    private var burstC = CGPoint.zero
+    private var burstR = 0.0
+
     private struct Spark { var x, y, vx, vy: Double; let born, life, size: Double; let kind: Int; let spin: Double }
     private var sparks: [Spark] = []
-    private var burstC = CGPoint.zero
-    private var burstR: CGFloat = 0
 
-    private func reset() {
-        lift = 0; liftShown = 0; aloft = false; sag = 0; speed = 0; dist = 0; scroll = 0; alt = 0; nextKm = 1
-        lean = 0; flights = 0; liftedAt = -100
-        grow = 0; growShown = 0; restUntil = 0; burstAt = -100; bursts = 0; sparks = []
-        cx = 0.5; cy = Engine.homeY; lastX = 0.5
+    private func reset(_ engine: Engine, run: LevelRun?) {
+        fillShown = 0; lastReturns = 0; wonSeen = false; wonT = -100; depthShown = 0
+        heat = 0; lift = 0; liftShown = 0; aloft = false; liftedAt = -100
+        speed = 0; dist = 0; scroll = 0; alt = 0; lean = 0; lastX = 0.5; gust = 0
+        aloftTime = 0; nextSpawn = 0; spawnedLanterns = 0; spawnedGates = 0; gotLanterns = 0; gotGates = 0
+        spawnedOrbs = 0; readingTime = 0
+        things = []
+        charge = 0; size = 0; sizeShown = 0; restUntil = 0; burstAt = -100; sparks = []
+        cx = 0.5; cy = Engine.homeY
+        var g = Engine.Guide()
+        if let lv = run?.level {
+            g.wander = lv.wander
+            switch lv.mode {
+            case .balloon: g.holdHome = true
+            case .tunnel: g.eyesLead = lv.orbs > 0
+            case .heart: g.wander = 0.6 * lv.wander
+            }
+        }
+        engine.setGuide(g)
     }
 
-    /// Steps the scene. Called once a frame before drawing.
-    private func step(engine: Engine, mode: PlayMode, field: VoidField) -> Double {
+    /// One step of the scene, once a frame.
+    private func step(engine: Engine, mode: PlayMode, run: LevelRun?, field: VoidField, size sz: CGSize) {
         let now = Date().timeIntervalSinceReferenceDate
         let dt = last == 0 ? 1.0 / 60 : min(0.1, max(0.001, now - last))
         last = now
         let running = engine.running && !engine.calibrating
-        if running && !wasRunning { reset() }
+        if running && !wasRunning { reset(engine, run: run) }
         wasRunning = running
         t += dt
+        guard running else { return }
         let live = engine.live
         let kT = 1 - exp(-dt / (live.steering ? 0.02 : 0.08))
         cx += (live.tx - cx) * kT
         cy += (live.ty - cy) * kT
         let reading = live.mode == .reading
         let F = live.F
+        if reading { readingTime += dt }
+
+        // the ring's fill glides to the level's progress; at a win it closes all the way
+        let want = run.map { $0.won ? 1 : $0.progress } ?? FocusColor.display(F)
+        fillShown += (want - fillShown) * min(1, dt / (run == nil ? 0.25 : 0.6))
+        if want >= 1 && fillShown > 0.985 { fillShown = 1 }
+        if let r = run, r.won, !wonSeen { wonSeen = true; wonT = t }
+        if let r = run, r.returns > lastReturns {
+            lastReturns = r.returns
+            sparkBurst(at: CGPoint(x: cx * sz.width, y: cy * sz.height), count: 18, speed: 0.25, hearts: false)
+            Soundscape.shared.steer()
+        }
+
+        // tension stirs the wind on windy levels
+        let tense = live.verdict == .tense || live.verdict == .restless
+        gust += (((run?.level.wind ?? false) && tense ? 1.0 : 0.0) - gust) * min(1, dt / 1.5)
 
         switch mode {
-        case .balloon:
-            if !aloft {
-                // focus fills the balloon; it rests back down slowly when focus drops
-                if reading && F > 0.5 { lift += dt * 0.16 * (F - 0.5) / 0.4 }
-                else { lift -= dt * (reading ? 0.05 : 0.03) }
-                lift = cl(lift)
-                if lift >= 1 {
-                    aloft = true; sag = 0; flights += 1; liftedAt = t
-                    Soundscape.shared.cleared()
-                    field.bloom()
-                }
-                speed += (0 - speed) * min(1, dt / 1.5)
-                alt += (0 - alt) * min(1, dt / 4)
-            } else {
-                // deep focus flies it; a dive adds a burst of speed
-                let want = reading ? cl((F - 0.55) / 0.35) + 0.5 * live.surge : 0
-                speed += (want - speed) * min(1, dt / 1.5)
-                dist += speed * dt * 25
-                // the further you fly, the higher you climb
-                let altWant = 0.3 + 0.7 * cl(dist / 3000) * cl(speed * 2 + 0.3)
-                alt += (altWant - alt) * min(1, dt / 6)
-                // a long lapse lets it drift back down to land, gently
-                if !reading || F < 0.4 { sag += dt * 0.05 } else { sag = max(0, sag - dt * 0.12) }
-                if sag >= 1 { aloft = false; lift = 0.55; sag = 0 }
-                if dist / 1000 >= nextKm {
-                    nextKm += 1
-                    Soundscape.shared.cleared()
-                }
-            }
-            liftShown += (lift - liftShown) * min(1, dt / 0.6)
-            scroll += speed * dt
-            // lean into the way your eyes move it
-            let vx = (cx - lastX) / dt
-            lean += (cl(vx * 0.6, -0.25, 0.25) - lean) * min(1, dt / 0.4)
-            lastX = cx
-
-        case .heart:
-            if t >= restUntil {
-                if reading && F > 0.45 { grow += dt * 0.1 * (F - 0.45) / 0.45 }
-                else if !reading { grow -= dt * 0.02 }
-                else if F < 0.42 { grow -= dt * 0.035 }
-                grow = cl(grow)
-                if grow >= 1 && growShown > 0.97 {
-                    bursts += 1
-                    burstAt = t
-                    restUntil = t + 3.5
-                    grow = 0
-                    Soundscape.shared.cleared()
-                    field.bloom()
-                    spawnBurst()
-                    growShown = 0
-                }
-            }
-            growShown += (grow - growShown) * min(1, dt / 0.5)
-            let hr = live.hrConf > 0.15 && live.hr > 35 && live.hr < 180 ? live.hr : 60
-            beat += dt * hr / 60
-            beat -= floor(beat)
-            for i in sparks.indices {
-                sparks[i].x += sparks[i].vx * dt
-                sparks[i].y += sparks[i].vy * dt
-                let drag = pow(0.2, dt)
-                sparks[i].vx *= drag
-                sparks[i].vy = sparks[i].vy * drag + 0.12 * dt
-            }
-            sparks.removeAll { t - $0.born > $0.life }
-
-        case .tunnel:
-            break
+        case .balloon: stepBalloon(dt: dt, F: F, reading: reading, surge: live.surge, engine: engine, run: run, field: field, sz: sz)
+        case .heart: stepHeart(dt: dt, F: F, reading: reading, hr: live.hrConf > 0.15 && live.hr > 35 && live.hr < 180 ? live.hr : 60,
+                               run: run, field: field)
+        case .tunnel: stepTunnel(run: run, sz: sz)
         }
-        return dt
+
+        for i in sparks.indices {
+            sparks[i].x += sparks[i].vx * dt
+            sparks[i].y += sparks[i].vy * dt
+            let drag = pow(0.2, dt)
+            sparks[i].vx *= drag
+            sparks[i].vy = sparks[i].vy * drag + 0.12 * dt
+        }
+        sparks.removeAll { t - $0.born > $0.life }
+        things.removeAll { $0.state != 0 && t - $0.doneAt > 1.5 }
     }
 
     // MARK: drawing
 
-    /// What sits behind the book's words: the balloon's sky, clouds and ground.
-    func drawBack(_ ctx: inout GraphicsContext, size: CGSize, engine: Engine, mode: PlayMode, field: VoidField) {
-        _ = step(engine: engine, mode: mode, field: field)
+    /// What sits behind everything: the balloon's sky, clouds and ground, and the heart's glow.
+    func drawBack(_ ctx: inout GraphicsContext, size: CGSize, engine: Engine, mode: PlayMode, run: LevelRun?, field: VoidField) {
+        step(engine: engine, mode: mode, run: run, field: field, size: size)
         guard engine.running && !engine.calibrating else { return }
-        if mode == .balloon { balloonWorld(&ctx, size: size) }
-        if mode == .heart { heartGlow(&ctx, size: size, F: engine.live.F) }
+        if mode == .balloon { balloonWorld(&ctx, size: size, run: run) }
+        if mode == .heart { heartGlow(&ctx, size: size) }
     }
 
-    /// What sits in front: the balloon or the heart, its focus ring, and a short caption.
-    func drawFront(_ ctx: inout GraphicsContext, size: CGSize, engine: Engine, mode: PlayMode) {
+    /// What sits in front: the thing you look at, its ring, and a short caption.
+    func drawFront(_ ctx: inout GraphicsContext, size: CGSize, engine: Engine, mode: PlayMode, run: LevelRun?) {
         guard engine.running && !engine.calibrating else { return }
         let live = engine.live
         switch mode {
-        case .balloon: balloon(&ctx, size: size, live: live)
-        case .heart: heart(&ctx, size: size, live: live)
-        case .tunnel: break
+        case .balloon: balloonFront(&ctx, size: size, live: live, run: run)
+        case .heart: heart(&ctx, size: size, live: live, run: run)
+        case .tunnel: tunnelFront(&ctx, size: size, live: live, run: run)
+        }
+        drawSparks(&ctx)
+        // the finish: one soft swell of light round the closed ring
+        let wt = t - wonT
+        if wt >= 0 && wt < 2.5 {
+            let a = wt < 0.4 ? wt / 0.4 : exp(-(wt - 0.4) / 0.6)
+            let c = CGPoint(x: cx * size.width, y: cy * size.height)
+            let m = Double(min(size.width, size.height))
+            ctx.fill(Path(CGRect(origin: .zero, size: size)),
+                     with: .radialGradient(Gradient(colors: [FocusColor.color(1, opacity: 0.35 * a), FocusColor.color(1, opacity: 0)]),
+                                           center: c, startRadius: 0, endRadius: m * 0.9))
         }
     }
 
     private func caption(_ ctx: inout GraphicsContext, size: CGSize, _ s: String) {
+        guard !s.isEmpty else { return }
         var g = ctx
-        g.opacity = 0.8
+        g.opacity = 0.85
         g.draw(Text(s).font(.footnote.weight(.medium)).foregroundColor(Palette.foam),
                at: CGPoint(x: size.width / 2, y: size.height * 0.2))
     }
 
+    private func levelCaption(_ run: LevelRun?, fallback: String) -> String {
+        guard let r = run else { return fallback }
+        if r.won { return "Level complete" }
+        if r.level.hidden { return r.level.name }
+        return fallback
+    }
+
+    // MARK: tunnel
+
+    private func stepTunnel(run: LevelRun?, sz: CGSize) {
+        guard let r = run, r.level.orbs > 0, !r.won else { return }
+        let n = r.level.orbs
+        let every = r.level.fill * 0.7 / Double(n)
+        if spawnedOrbs < n && readingTime > 10 + Double(spawnedOrbs) * every {
+            spawnedOrbs += 1
+            // somewhere you have to look for, away from where the centre is now
+            var x = 0.5, y = 0.4
+            for _ in 0..<8 {
+                x = Double.random(in: 0.18...0.82); y = Double.random(in: 0.2...0.66)
+                if hypot(x - cx, (y - cy) * 2) > 0.3 { break }
+            }
+            things.append(Thing(kind: .orb, x: x, y: y, born: t, seed: Double.random(in: 0...1)))
+        }
+        let m = Double(min(sz.width, sz.height))
+        for i in things.indices where things[i].kind == .orb && things[i].state == 0 {
+            let a = (t - things[i].born) / 6
+            let rad = m * (0.012 + 0.07 * a * a)
+            let d = hypot((things[i].x - cx) * sz.width, (things[i].y - cy) * sz.height)
+            if a > 0.45 && d < rad * 1.7 + m * 0.04 {
+                things[i].state = 1; things[i].doneAt = t
+                r.collected += 1
+                Soundscape.shared.steer()
+                sparkBurst(at: CGPoint(x: things[i].x * sz.width, y: things[i].y * sz.height), count: 24, speed: 0.3, hearts: false)
+            } else if a > 1.15 {
+                things[i].state = 2; things[i].doneAt = t
+                r.missed += 1
+            }
+        }
+    }
+
+    private func tunnelFront(_ ctx: inout GraphicsContext, size: CGSize, live: Live, run: LevelRun?) {
+        let w = Double(size.width), h = Double(size.height), m = min(w, h)
+        // lights coming up the tunnel
+        for o in things where o.kind == .orb {
+            let a = (t - o.born) / 6
+            let fade = o.state == 0 ? smooth(a / 0.2) * (a > 1 ? max(0, 1 - (a - 1) / 0.15) : 1) : max(0, 1 - (t - o.doneAt) / 0.5)
+            guard fade > 0.01 else { continue }
+            let rad = m * (0.012 + 0.07 * min(1.1, a) * min(1.1, a)) * (o.state == 1 ? 1 + 2 * (t - o.doneAt) : 1)
+            let p = CGPoint(x: o.x * w, y: o.y * h)
+            let hue = Color(hue: frac(0.12 + o.seed * 0.5), saturation: 0.55, brightness: 1)
+            ctx.fill(Path(ellipseIn: CGRect(x: o.x * w - rad * 2.2, y: o.y * h - rad * 2.2, width: rad * 4.4, height: rad * 4.4)),
+                     with: .radialGradient(Gradient(colors: [Color.white.opacity(0.9 * fade), hue.opacity(0.55 * fade), hue.opacity(0)]),
+                                           center: p, startRadius: 0, endRadius: rad * 2.2))
+        }
+        if live.mode == .reading || run != nil {
+            let c = CGPoint(x: cx * w, y: cy * h)
+            let hidden = run.map { $0.level.hidden && !$0.won } ?? false
+            FocusColor.ring(&ctx, at: c, radius: m * 0.1, F: run?.won == true ? 1 : live.F, fill: fillShown, showArc: !hidden)
+            if live.steering {
+                let d = 7.0
+                ctx.fill(Path(ellipseIn: CGRect(x: Double(c.x) - d / 2, y: Double(c.y) - d / 2, width: d, height: d)),
+                         with: .color(FocusColor.color(live.F, opacity: 0.95)))
+            }
+        }
+        guard let r = run else { return }
+        var s = ""
+        if r.level.orbs > 0 { s = "Lights \(r.collected) of \(r.level.orbs)" }
+        else if r.level.n == 3 && r.returns > 0 { s = r.returns == 1 ? "1 return" : "\(r.returns) returns" }
+        caption(&ctx, size: size, levelCaption(r, fallback: s))
+    }
+
     // MARK: balloon
 
-    private func balloonWorld(_ ctx: inout GraphicsContext, size: CGSize) {
-        let w = size.width, h = size.height
-        let full = Path(CGRect(origin: .zero, size: size))
-        let hi = smooth(alt)
-        // dusk sky over the void; it deepens toward night as you climb
-        let top = Color(red: mix(0.10, 0.03, hi), green: mix(0.10, 0.03, hi), blue: mix(0.30, 0.14, hi))
-        let mid = Color(red: mix(0.30, 0.08, hi), green: mix(0.24, 0.08, hi), blue: mix(0.52, 0.26, hi))
-        let low = Color(red: mix(0.96, 0.30, hi), green: mix(0.62, 0.22, hi), blue: mix(0.44, 0.42, hi))
-        var sky = ctx
-        sky.opacity = 0.9
-        sky.fill(full, with: .linearGradient(Gradient(stops: [.init(color: top, location: 0),
-                                                               .init(color: mid, location: 0.55),
-                                                               .init(color: low, location: 1)]),
-                                             startPoint: .zero, endPoint: CGPoint(x: 0, y: h)))
+    // Lift-off and flight run on your focus and your eyes, live. Focus heats the burner: hot air
+    // lifts the balloon, and when focus slips the air cools and it settles back toward the grass.
+    // Reach the top of the climb and it lifts off. From then on deep focus is forward speed, and
+    // the balloon goes where you look, so you steer it to the lanterns and through the gates.
+    private func stepBalloon(dt: Double, F: Double, reading: Bool, surge: Double, engine: Engine,
+                             run: LevelRun?, field: VoidField, sz: CGSize) {
+        let heatWant = reading ? cl((F - 0.4) / 0.45) : 0
+        heat += (heatWant - heat) * min(1, dt / 0.7)
+        if !aloft {
+            lift = cl(lift + (heat - 0.5) * 0.45 * dt)
+            if lift >= 1 {
+                aloft = true; liftedAt = t
+                var g = Engine.Guide(); g.eyesLead = true; g.wander = 0.5
+                engine.setGuide(g)
+                Soundscape.shared.cleared()
+                field.bloom()
+            }
+            speed += (0 - speed) * min(1, dt / 1.2)
+        } else {
+            let want = reading ? cl((F - 0.45) / 0.4) + 0.4 * surge : 0
+            speed += (want - speed) * min(1, dt / 0.9)
+            dist += speed * dt * 25
+            aloftTime += dt
+            // it climbs as it flies; low focus lets it sink a little, never to the ground
+            let altWant = (0.3 + 0.7 * cl(dist / 3000)) * (0.4 + 0.6 * heat)
+            alt += (altWant - alt) * min(1, dt / 5)
+        }
+        liftShown += (lift - liftShown) * min(1, dt / 0.4)
+        scroll += speed * dt
+        let vx = (cx - lastX) / dt
+        lean += (cl(vx * 0.6, -0.25, 0.25) - lean) * min(1, dt / 0.4)
+        lastX = cx
 
-        // stars come out up high, with a slow shimmer
-        let starA = cl((alt - 0.45) / 0.4)
+        guard let r = run, aloft, !r.won else { return }
+        // lanterns and gates float in from ahead, spaced over the flight
+        let total = r.level.lanterns + r.level.gates
+        if total > 0 && spawnedLanterns + spawnedGates < total && aloftTime >= nextSpawn {
+            nextSpawn = aloftTime + max(6, r.level.fill * 0.7 / Double(total))
+            let gatesDue = r.level.gates > 0 && Double(spawnedGates) / Double(r.level.gates) <= Double(spawnedLanterns) / Double(max(1, r.level.lanterns))
+            if (gatesDue || spawnedLanterns >= r.level.lanterns) && spawnedGates < r.level.gates {
+                spawnedGates += 1
+                things.append(Thing(kind: .gate, x: 1.15, y: Double.random(in: 0.28...0.62), born: t, seed: Double.random(in: 0...1)))
+            } else {
+                spawnedLanterns += 1
+                things.append(Thing(kind: .lantern, x: 1.1, y: Double.random(in: 0.22...0.66), born: t, seed: Double.random(in: 0...1)))
+            }
+        }
+        let R = Double(min(sz.width, sz.height)) * 0.11
+        let drift = dt * (0.035 + 0.13 * speed)
+        for i in things.indices where things[i].kind != .orb && things[i].state == 0 {
+            let oldX = things[i].x
+            things[i].x -= drift
+            // wind from tension pushes them up and down, so they're harder to meet
+            things[i].y = cl(things[i].y + gust * 0.05 * dt * sin(t * 0.8 + things[i].seed * 6), 0.18, 0.72)
+            switch things[i].kind {
+            case .lantern:
+                let d = hypot((things[i].x - cx) * sz.width, (things[i].y - cy) * sz.height)
+                if d < R * 1.25 {
+                    things[i].state = 1; things[i].doneAt = t; r.collected += 1; gotLanterns += 1
+                    Soundscape.shared.steer()
+                    sparkBurst(at: CGPoint(x: things[i].x * sz.width, y: things[i].y * sz.height), count: 20, speed: 0.25, hearts: false)
+                } else if things[i].x < -0.1 {
+                    things[i].state = 2; things[i].doneAt = t; r.missed += 1
+                }
+            case .gate:
+                if oldX >= cx && things[i].x < cx {
+                    // passing the balloon: it has to be inside the opening
+                    if abs(cy - things[i].y) < 0.085 {
+                        things[i].state = 1; r.collected += 1; gotGates += 1
+                        Soundscape.shared.cleared()
+                    } else {
+                        things[i].state = 2; r.missed += 1
+                    }
+                    things[i].doneAt = t
+                }
+            case .orb: break
+            }
+        }
+    }
+
+    /// The sky's colours for a level: dusk, sunrise or night.
+    private func skyColors(_ run: LevelRun?) -> (Color, Color, Color) {
+        let hi = smooth(alt)
+        let n = run?.level.n ?? 0
+        if n == 18 {
+            return (Color(red: 0.01, green: 0.02, blue: 0.07), Color(red: 0.04, green: 0.06, blue: 0.16), Color(red: 0.10, green: 0.12, blue: 0.26))
+        }
+        if n == 9 {
+            return (Color(red: mix(0.18, 0.06, hi), green: mix(0.20, 0.08, hi), blue: mix(0.42, 0.24, hi)),
+                    Color(red: mix(0.86, 0.42, hi), green: mix(0.52, 0.32, hi), blue: mix(0.50, 0.48, hi)),
+                    Color(red: 1.0, green: mix(0.78, 0.58, hi), blue: mix(0.46, 0.44, hi)))
+        }
+        return (Color(red: mix(0.10, 0.03, hi), green: mix(0.10, 0.03, hi), blue: mix(0.30, 0.14, hi)),
+                Color(red: mix(0.30, 0.08, hi), green: mix(0.24, 0.08, hi), blue: mix(0.52, 0.26, hi)),
+                Color(red: mix(0.96, 0.30, hi), green: mix(0.62, 0.22, hi), blue: mix(0.44, 0.42, hi)))
+    }
+
+    private func balloonWorld(_ ctx: inout GraphicsContext, size: CGSize, run: LevelRun?) {
+        let w = Double(size.width), h = Double(size.height)
+        let (top, mid, low) = skyColors(run)
+        var sky = ctx
+        sky.opacity = 0.92
+        sky.fill(Path(CGRect(origin: .zero, size: size)),
+                 with: .linearGradient(Gradient(stops: [.init(color: top, location: 0), .init(color: mid, location: 0.55),
+                                                        .init(color: low, location: 1)]),
+                                       startPoint: .zero, endPoint: CGPoint(x: 0, y: h)))
+        // stars up high, and always on the night flight, with a slow shimmer
+        let night = run?.level.n == 18
+        let starA = night ? 0.9 : cl((alt - 0.45) / 0.4)
         if starA > 0.01 {
-            for i in 0..<70 {
-                let sx = frac(Double(i) * 0.6180339 + 0.11) * Double(w)
-                let sy = frac(Double(i) * 0.4142135 + 0.37) * Double(h) * 0.75
+            for i in 0..<80 {
+                let sx = frac(Double(i) * 0.6180339 + 0.11) * w
+                let sy = frac(Double(i) * 0.4142135 + 0.37) * h * 0.8
                 let tw = 0.65 + 0.35 * sin(t * 0.7 + Double(i) * 1.7)
-                let r = CGFloat(0.6 + 1.2 * frac(Double(i) * 0.7548))
-                ctx.fill(Path(ellipseIn: CGRect(x: sx - Double(r), y: sy - Double(r), width: Double(r * 2), height: Double(r * 2))),
+                let r = 0.6 + 1.2 * frac(Double(i) * 0.7548)
+                ctx.fill(Path(ellipseIn: CGRect(x: sx - r, y: sy - r, width: r * 2, height: r * 2)),
                          with: .color(Palette.foam.opacity(0.75 * starA * tw)))
             }
         }
-
-        // clouds in three layers; nearer layers pass faster and drop away faster as you climb
+        // clouds in three layers; nearer ones pass faster and fall away faster as you climb
         for layer in 0..<3 {
             let depth = [0.35, 0.65, 1.0][layer]
             let count = [6, 5, 4][layer]
             for i in 0..<count {
                 let seed = Double(layer * 10 + i)
-                let span = Double(w) * 1.6
-                let x0 = frac(seed * 0.381966 + 0.2) * span
-                let x = (x0 - scroll * 140 * depth).truncatingRemainder(dividingBy: span)
-                let px = (x < 0 ? x + span : x) - Double(w) * 0.3
-                let baseY = frac(seed * 0.5698 + 0.13) * 1.4 - 0.3
-                var y = baseY + alt * 1.1 * depth + liftShown * 0.25 * depth
-                y = y.truncatingRemainder(dividingBy: 1.6)
+                let span = w * 1.6
+                var x = (frac(seed * 0.381966 + 0.2) * span - scroll * 140 * depth).truncatingRemainder(dividingBy: span)
+                if x < 0 { x += span }
+                let px = x - w * 0.3
+                var y = (frac(seed * 0.5698 + 0.13) * 1.4 - 0.3 + alt * 1.1 * depth + liftShown * 0.25 * depth).truncatingRemainder(dividingBy: 1.6)
                 if y < 0 { y += 1.6 }
-                let py = (y - 0.3) * Double(h)
-                let sc = CGFloat(0.55 + 0.6 * depth) * CGFloat(0.8 + 0.4 * frac(seed * 0.91))
-                cloud(&ctx, at: CGPoint(x: px, y: py), scale: sc * min(w, h) / 400, alpha: 0.18 + 0.32 * depth)
+                let sc = (0.55 + 0.6 * depth) * (0.8 + 0.4 * frac(seed * 0.91)) * min(w, h) / 400
+                cloud(&ctx, at: CGPoint(x: px, y: (y - 0.3) * h), scale: sc, alpha: (night ? 0.08 : 0.18) + (night ? 0.12 : 0.32) * depth)
             }
         }
-
-        // the ground: rolling hills under the basket that fall away as it lifts and climbs
-        let R = Double(min(w, h)) * 0.11
-        let cyPx = cy * Double(h)
-        let groundY = cyPx + 1.95 * R + liftShown * Double(h) * 0.32 + max(0, alt - 0.05) * Double(h) * 1.6
-        if groundY < Double(h) + 40 {
-            for (k, shade) in [(0.0, 0.0), (1.0, 1.0)] {
+        // rolling hills under the basket that fall away as it lifts and climbs
+        let R = min(w, h) * 0.11
+        let groundY = cy * h + 1.95 * R + liftShown * h * 0.3 + max(0, alt - 0.03) * h * 1.6
+        if groundY < h + 40 {
+            for k in 0..<2 {
+                let kk = Double(k)
                 var hill = Path()
-                let gy = groundY + k * 34
-                let off = scroll * (90 + 70 * k)
+                let gy = groundY + kk * 34
+                let off = scroll * (90 + 70 * kk)
                 hill.move(to: CGPoint(x: 0, y: h + 10))
                 var x = 0.0
-                while x <= Double(w) + 8 {
-                    let u = (x + off) / Double(w)
-                    let y = gy - 22 * sin(u * 5.1 + k * 2) - 14 * sin(u * 11.3 + 1 + k) - (k == 0 ? 18 : 0)
-                    hill.addLine(to: CGPoint(x: x, y: y))
+                while x <= w + 8 {
+                    let u = (x + off) / w
+                    hill.addLine(to: CGPoint(x: x, y: gy - 22 * sin(u * 5.1 + kk * 2) - 14 * sin(u * 11.3 + 1 + kk) - (k == 0 ? 18 : 0)))
                     x += 8
                 }
                 hill.addLine(to: CGPoint(x: w, y: h + 10))
                 hill.closeSubpath()
-                let c1 = Color(red: mix(0.12, 0.07, shade), green: mix(0.20, 0.13, shade), blue: mix(0.30, 0.20, shade))
-                let c2 = Color(red: 0.03, green: 0.05, blue: 0.10)
-                ctx.fill(hill, with: .linearGradient(Gradient(colors: [c1, c2]),
-                                                     startPoint: CGPoint(x: 0, y: gy - 40), endPoint: CGPoint(x: 0, y: Double(h))))
+                let c1 = Color(red: mix(0.12, 0.07, kk), green: mix(0.22, 0.13, kk), blue: mix(0.28, 0.20, kk))
+                ctx.fill(hill, with: .linearGradient(Gradient(colors: [c1, Color(red: 0.03, green: 0.05, blue: 0.10)]),
+                                                     startPoint: CGPoint(x: 0, y: gy - 40), endPoint: CGPoint(x: 0, y: h)))
             }
-            // the balloon's shadow on the grass, fading as it rises
             let sh = cl(1 - liftShown * 1.4 - alt * 3)
             if sh > 0.01 {
                 let sw = R * (1.3 - 0.4 * liftShown)
-                ctx.fill(Path(ellipseIn: CGRect(x: cx * Double(w) - sw / 2, y: groundY + 10, width: sw, height: sw * 0.18)),
+                ctx.fill(Path(ellipseIn: CGRect(x: cx * w - sw / 2, y: groundY + 10, width: sw, height: sw * 0.18)),
                          with: .color(Color.black.opacity(0.35 * sh)))
             }
         }
     }
 
-    private func cloud(_ ctx: inout GraphicsContext, at p: CGPoint, scale s: CGFloat, alpha: Double) {
-        let puffs: [(CGFloat, CGFloat, CGFloat)] = [(-60, 6, 34), (-26, -14, 44), (14, -22, 52), (54, -4, 40), (86, 10, 28), (10, 12, 46)]
+    private func cloud(_ ctx: inout GraphicsContext, at p: CGPoint, scale s: Double, alpha: Double) {
+        let puffs: [(Double, Double, Double)] = [(-60, 6, 34), (-26, -14, 44), (14, -22, 52), (54, -4, 40), (86, 10, 28), (10, 12, 46)]
         for (dx, dy, r) in puffs {
-            let c = CGPoint(x: p.x + dx * s, y: p.y + dy * s)
+            let c = CGPoint(x: Double(p.x) + dx * s, y: Double(p.y) + dy * s)
             let rr = r * s
-            ctx.fill(Path(ellipseIn: CGRect(x: c.x - rr, y: c.y - rr, width: rr * 2, height: rr * 2)),
+            ctx.fill(Path(ellipseIn: CGRect(x: Double(c.x) - rr, y: Double(c.y) - rr, width: rr * 2, height: rr * 2)),
                      with: .radialGradient(Gradient(colors: [Color.white.opacity(alpha), Color.white.opacity(alpha * 0.55), Color.white.opacity(0)]),
-                                           center: CGPoint(x: c.x - rr * 0.2, y: c.y - rr * 0.3), startRadius: 0, endRadius: rr))
+                                           center: CGPoint(x: Double(c.x) - rr * 0.2, y: Double(c.y) - rr * 0.3), startRadius: 0, endRadius: rr))
         }
     }
 
-    private func balloon(_ ctx: inout GraphicsContext, size: CGSize, live: Live) {
+    private func balloonFront(_ ctx: inout GraphicsContext, size: CGSize, live: Live, run: LevelRun?) {
         let w = Double(size.width), h = Double(size.height)
         let R = min(w, h) * 0.11
+        let calmGlow = run?.level.n == 18 ? 0.35 + 0.65 * cl(live.mellow * 1.5) : 1
+
+        // lanterns and gates
+        for o in things where o.kind != .orb {
+            let fade = o.state == 0 ? 1 : max(0, 1 - (t - o.doneAt) / 0.6)
+            guard fade > 0.01 else { continue }
+            let p = CGPoint(x: o.x * w, y: o.y * h + sin(t * 1.1 + o.seed * 9) * 4)
+            if o.kind == .lantern {
+                let lr = R * 0.32 * (o.state == 1 ? 1 + 1.5 * (t - o.doneAt) : 1)
+                ctx.fill(Path(ellipseIn: CGRect(x: Double(p.x) - lr * 3, y: Double(p.y) - lr * 3, width: lr * 6, height: lr * 6)),
+                         with: .radialGradient(Gradient(colors: [Palette.amber.opacity(0.55 * fade * calmGlow), Palette.amber.opacity(0)]),
+                                               center: p, startRadius: 0, endRadius: lr * 3))
+                let body = Path(roundedRect: CGRect(x: Double(p.x) - lr * 0.6, y: Double(p.y) - lr * 0.8, width: lr * 1.2, height: lr * 1.6), cornerRadius: lr * 0.45)
+                ctx.fill(body, with: .linearGradient(Gradient(colors: [Color(red: 1, green: 0.9, blue: 0.6).opacity(fade), Palette.amber.opacity(fade), Palette.alert.opacity(0.9 * fade)]),
+                                                     startPoint: CGPoint(x: Double(p.x), y: Double(p.y) - lr * 0.8), endPoint: CGPoint(x: Double(p.x), y: Double(p.y) + lr * 0.8)))
+            } else {
+                // a gate: two glowing posts with the opening between them
+                let gh = 0.085 * h
+                let col = o.state == 1 ? FocusColor.color(1) : (o.state == 2 ? Palette.mist : Palette.teal)
+                for sgn in [-1.0, 1.0] {
+                    let py = Double(p.y) + sgn * gh
+                    let post = Path(roundedRect: CGRect(x: Double(p.x) - 4, y: sgn < 0 ? py - R * 0.9 : py, width: 8, height: R * 0.9), cornerRadius: 4)
+                    ctx.fill(post, with: .color(col.opacity(0.85 * fade)))
+                    ctx.fill(Path(ellipseIn: CGRect(x: Double(p.x) - 9, y: py - 9, width: 18, height: 18)),
+                             with: .radialGradient(Gradient(colors: [Color.white.opacity(0.9 * fade), col.opacity(0)]),
+                                                   center: CGPoint(x: Double(p.x), y: py), startRadius: 0, endRadius: 9))
+                }
+                var beam = Path()
+                beam.move(to: CGPoint(x: Double(p.x), y: Double(p.y) - gh)); beam.addLine(to: CGPoint(x: Double(p.x), y: Double(p.y) + gh))
+                ctx.stroke(beam, with: .color(col.opacity(0.18 * fade)), style: StrokeStyle(lineWidth: 2, dash: [4, 6]))
+            }
+        }
+
         // the envelope's centre sits on the centre target, so your eyes stay locked on it
         let bob = (aloft || liftShown > 0.05 ? 1.0 : 0.0) * sin(t * 0.9) * R * 0.04
         let c = CGPoint(x: cx * w, y: cy * h + bob)
-        let tilt = lean + (aloft ? 0.05 * speed : 0)
-
-        // the focus ring rides around the envelope, in the focus colour
-        FocusColor.ring(&ctx, at: c, radius: CGFloat(R * 1.55), F: live.F, fill: live.F)
+        let tilt = lean + (aloft ? 0.05 * speed : 0) + gust * 0.08 * sin(t * 1.3)
+        FocusColor.ring(&ctx, at: c, radius: R * 1.55, F: run?.won == true ? 1 : live.F, fill: fillShown, glow: 0.06)
 
         var g = ctx
         g.translateBy(x: c.x, y: c.y)
         g.rotate(by: .radians(tilt))
-        let o = CGPoint.zero
-
-        // burner glow under the envelope, steady and soft, stronger while lifting or flying
-        let burn = cl(aloft ? 0.4 + 0.6 * speed : (live.mode == .reading && live.F > 0.5 ? 0.3 + 0.7 * liftShown : 0.1))
-        g.fill(Path(ellipseIn: CGRect(x: -R * 0.35, y: R * 0.9, width: R * 0.7, height: R * 0.5)),
-               with: .radialGradient(Gradient(colors: [Palette.amber.opacity(0.75 * burn), Palette.alert.opacity(0.25 * burn), .clear]),
-                                     center: CGPoint(x: 0, y: R * 1.2), startRadius: 0, endRadius: R * 0.4))
-
-        // ropes and basket
+        // the burner's flame brightens with your focus, live, and never flickers
+        let burn = cl(0.1 + 0.9 * heat)
+        g.fill(Path(ellipseIn: CGRect(x: -R * 0.35, y: R * 0.9, width: R * 0.7, height: R * 0.55)),
+               with: .radialGradient(Gradient(colors: [Color(red: 1, green: 0.95, blue: 0.75).opacity(0.85 * burn), Palette.amber.opacity(0.6 * burn), Palette.alert.opacity(0.2 * burn), .clear]),
+                                     center: CGPoint(x: 0, y: R * 1.22), startRadius: 0, endRadius: R * 0.42))
         var ropes = Path()
         for sx in [-1.0, -0.35, 0.35, 1.0] {
             ropes.move(to: CGPoint(x: sx * R * 0.24, y: R * 1.12))
@@ -380,13 +561,11 @@ final class PlayScene {
         }
         g.stroke(weave, with: .color(Color.black.opacity(0.25)), lineWidth: 0.8)
 
-        // envelope
         let env = envelope(R)
         g.fill(env, with: .radialGradient(Gradient(colors: [Color(red: 0.80, green: 1.0, blue: 0.95), Palette.teal, Color(red: 0.10, green: 0.42, blue: 0.48)]),
                                           center: CGPoint(x: -R * 0.35, y: -R * 0.45), startRadius: 0, endRadius: R * 2))
         var stripes = g
         stripes.clip(to: env)
-        // gores: lunes between nested ellipses, alternate ones in warm colour
         let widths: [Double] = [0.0, 0.55, 1.1, 1.6, 2.05, 2.5]
         for i in stride(from: 0, to: widths.count - 1, by: 2) {
             var lune = Path()
@@ -395,22 +574,30 @@ final class PlayScene {
             if a > 0 { lune.addEllipse(in: CGRect(x: -a / 2, y: -R * 1.05, width: a, height: R * 2.4)) }
             stripes.fill(lune, with: .color(Palette.amber.opacity(0.85)), style: FillStyle(eoFill: true))
         }
-        // a band at the waist
         stripes.fill(Path(CGRect(x: -R * 1.2, y: R * 0.12, width: R * 2.4, height: R * 0.12)), with: .color(Palette.current.opacity(0.8)))
-        // shading: lit from the upper left, darker round the far side, so it reads as round
+        // the burner's warmth lights the inside of the envelope from below
+        stripes.fill(env, with: .radialGradient(Gradient(colors: [Palette.amber.opacity(0.35 * burn), .clear]),
+                                                center: CGPoint(x: 0, y: R * 1.1), startRadius: 0, endRadius: R * 1.4))
         stripes.fill(env, with: .radialGradient(Gradient(colors: [Color.white.opacity(0.28), Color.clear, Color.black.opacity(0.5)]),
                                                 center: CGPoint(x: -R * 0.4, y: -R * 0.5), startRadius: 0, endRadius: R * 1.9))
         g.stroke(env, with: .color(Color.black.opacity(0.25)), lineWidth: 1)
 
-        // caption
+        var s: String
         if !aloft {
-            caption(&ctx, size: size, liftShown < 0.02 ? "Focus to fill the balloon" : "Lifting · \(Int(liftShown * 100))%")
+            s = liftShown < 0.02 ? "Focus to heat the burner" : (heat > 0.5 ? "Rising · \(Int(liftShown * 100))%" : "Cooling · \(Int(liftShown * 100))%")
+        } else if t - liftedAt < 3 {
+            s = "Lift-off! Look where you want to fly."
         } else {
-            let km = dist / 1000
-            let up = Int(150 + alt * 1800)
-            let s = String(format: "%.1f km flown · %d m up", km, up)
-            caption(&ctx, size: size, t - liftedAt < 3 ? "You're up. Deep focus flies it." : (speed < 0.08 ? "Hovering · " + s : s))
+            s = String(format: "%.1f km · %d m up", dist / 1000, Int(150 + alt * 1800))
+            if let r = run, r.level.collectibles > 0 {
+                var parts: [String] = []
+                if r.level.lanterns > 0 { parts.append("Lanterns \(gotLanterns) of \(r.level.lanterns)") }
+                if r.level.gates > 0 { parts.append("Gates \(gotGates) of \(r.level.gates)") }
+                s = parts.joined(separator: " · ")
+            }
+            if speed < 0.08 { s = "Hovering · " + s }
         }
+        caption(&ctx, size: size, levelCaption(run, fallback: s))
     }
 
     private func envelope(_ R: Double) -> Path {
@@ -427,20 +614,52 @@ final class PlayScene {
 
     // MARK: heart
 
-    private func heartGlow(_ ctx: inout GraphicsContext, size: CGSize, F: Double) {
-        let w = Double(size.width), h = Double(size.height)
+    // The heart follows the original ask: deeper concentration expands it, live, until it fully
+    // expands, and then it bursts. Its size is how deep your focus is right now, scaled by how long
+    // you've held it deep: deep focus held fills it to full size, and a slip shrinks it straight
+    // back, though it keeps most of what you built. At full size and full focus it bursts.
+    private func stepHeart(dt: Double, F: Double, reading: Bool, hr: Double, run: LevelRun?, field: VoidField) {
+        let secs = run?.level.heartSeconds ?? 30
+        let d = reading ? cl((F - 0.35) / 0.5) : 0
+        depthShown += (d - depthShown) * min(1, dt / 0.35)
+        if t >= restUntil {
+            if depthShown > 0.6 { charge += dt / secs * (depthShown - 0.6) / 0.4 }
+            else if depthShown < 0.4 { charge -= dt / (secs * 3) }
+            charge = cl(charge)
+            size = depthShown * (0.55 + 0.45 * charge)
+            if charge >= 1 && size >= 0.985 && !(run?.won ?? false) {
+                burstAt = t
+                restUntil = t + 3
+                charge = 0
+                run?.bursts += 1
+                Soundscape.shared.cleared()
+                field.bloom()
+                field.reward(seconds: 6)
+                burstC = heartC
+                sparkBurst(at: heartC, count: 120, speed: 0.6, hearts: true)
+                sizeShown = 0
+                size = 0
+            }
+        } else {
+            size = 0
+        }
+        sizeShown += (size - sizeShown) * min(1, dt / 0.25)
+        beat += dt * hr / 60
+        beat -= floor(beat)
+    }
+
+    private func heartGlow(_ ctx: inout GraphicsContext, size: CGSize) {
+        let w = Double(size.width), h = Double(size.height), m = min(w, h)
         let c = CGPoint(x: cx * w, y: cy * h)
-        let m = min(w, h)
-        let gr = growShown
         ctx.fill(Path(CGRect(origin: .zero, size: size)),
-                 with: .radialGradient(Gradient(colors: [Color(red: 0.9, green: 0.15, blue: 0.35).opacity(0.10 + 0.25 * gr), .clear]),
-                                       center: c, startRadius: 0, endRadius: m * (0.3 + 0.35 * gr)))
-        // the burst's one soft bloom: rises in a fifth of a second, fades over a second
+                 with: .radialGradient(Gradient(colors: [Color(red: 0.9, green: 0.15, blue: 0.35).opacity(0.08 + 0.28 * sizeShown), .clear]),
+                                       center: c, startRadius: 0, endRadius: m * (0.3 + 0.4 * sizeShown)))
+        // the burst's one soft bloom: rises in a fifth of a second, fades over about a second
         let bt = t - burstAt
         if bt >= 0 && bt < 1.4 {
             let a = bt < 0.2 ? bt / 0.2 : exp(-(bt - 0.2) / 0.35)
             ctx.fill(Path(CGRect(origin: .zero, size: size)),
-                     with: .radialGradient(Gradient(colors: [Color(red: 1, green: 0.85, blue: 0.88).opacity(0.32 * a), Color(red: 1, green: 0.3, blue: 0.45).opacity(0.12 * a), .clear]),
+                     with: .radialGradient(Gradient(colors: [Color(red: 1, green: 0.85, blue: 0.88).opacity(0.34 * a), Color(red: 1, green: 0.3, blue: 0.45).opacity(0.12 * a), .clear]),
                                            center: burstC, startRadius: 0, endRadius: max(w, h) * 0.8))
         }
     }
@@ -459,84 +678,81 @@ final class PlayScene {
         return p
     }
 
-    private func heart(_ ctx: inout GraphicsContext, size: CGSize, live: Live) {
-        let w = Double(size.width), h = Double(size.height)
-        let m = min(w, h)
+    private func heart(_ ctx: inout GraphicsContext, size: CGSize, live: Live, run: LevelRun?) {
+        let w = Double(size.width), h = Double(size.height), m = min(w, h)
         let c = CGPoint(x: cx * w, y: cy * h)
+        heartC = c
         let ringR = m * 0.27
         let resting = t < restUntil
-        // the goal ring, in the focus colour; its arc shows how close the heart is to bursting
-        FocusColor.ring(&ctx, at: c, radius: CGFloat(ringR), F: live.F, fill: resting ? 0 : growShown, glow: false)
+        // the ring is the heart's full size; its arc shows how much of the heart you've built
+        FocusColor.ring(&ctx, at: c, radius: ringR, F: run?.won == true ? 1 : live.F, fill: resting ? 0 : charge, glow: 0)
 
-        drawSparks(&ctx)
-
-        // after a burst, the next heart starts small
-        let since = t - restUntil
-        let appear = resting ? 0 : smooth(since / 0.8)
+        let appear = resting ? 0 : smooth((t - restUntil) / 0.8)
         if appear > 0.001 {
-            let gr = growShown
+            let s = sizeShown
             let pulse = beat < 0.1 ? beat / 0.1 : exp(-(beat - 0.1) * 6)
-            // close to full it strains a little before it goes
-            let strain = gr > 0.85 ? (gr - 0.85) / 0.15 : 0
-            let shake = strain * 0.012 * sin(t * 40)
-            let r = m * (0.06 + 0.18 * gr) * (1 + 0.04 * pulse + shake) * appear
+            // when it's nearly full it strains a little before it goes
+            let strain = s > 0.85 && charge > 0.9 ? (s - 0.85) / 0.15 : 0
+            let r = m * (0.05 + 0.2 * s) * (1 + 0.04 * pulse + strain * 0.012 * sin(t * 40)) * appear
             let path = heartPath(center: c, radius: r)
-            ctx.fill(path, with: .radialGradient(Gradient(colors: [Color(red: 1, green: 0.72, blue: 0.78),
-                                                                  Color(red: 0.92, green: 0.14, blue: 0.32),
+            ctx.fill(Path(ellipseIn: CGRect(x: Double(c.x) - r * 1.8, y: Double(c.y) - r * 1.8, width: r * 3.6, height: r * 3.6)),
+                     with: .radialGradient(Gradient(colors: [Color(red: 1, green: 0.3, blue: 0.45).opacity(0.25 + 0.3 * s), .clear]),
+                                           center: c, startRadius: r * 0.5, endRadius: r * 1.8))
+            ctx.fill(path, with: .radialGradient(Gradient(colors: [Color(red: 1, green: 0.74, blue: 0.80),
+                                                                  Color(red: 0.93, green: 0.15, blue: 0.33),
                                                                   Color(red: 0.42, green: 0.02, blue: 0.14)]),
                                                  center: CGPoint(x: Double(c.x) - r * 0.4, y: Double(c.y) - r * 0.55),
                                                  startRadius: 0, endRadius: r * 1.7))
-            // soft highlight on the upper left lobe
             var hl = ctx
             hl.addFilter(.blur(radius: r * 0.12))
             hl.fill(Path(ellipseIn: CGRect(x: Double(c.x) - r * 0.62, y: Double(c.y) - r * 0.62, width: r * 0.42, height: r * 0.26)),
                     with: .color(Color.white.opacity(0.35 + 0.2 * strain)))
             ctx.stroke(path, with: .color(Color(red: 1, green: 0.55, blue: 0.65).opacity(0.25 + 0.4 * strain)), lineWidth: 1.5)
-            burstC = c
-            burstR = CGFloat(r)
+            burstR = r
         }
 
-        if t - burstAt < 3 {
-            caption(&ctx, size: size, bursts == 1 ? "Burst! 1 heart" : "Burst! \(bursts) hearts")
-        } else if growShown < 0.02 {
-            caption(&ctx, size: size, "Focus to grow the heart")
+        guard let rn = run else { return }
+        var s: String
+        if t - burstAt < 2.5 {
+            s = rn.bursts >= rn.level.bursts ? "Burst!" : "Burst! \(rn.bursts) of \(rn.level.bursts)"
+        } else if sizeShown < 0.05 && charge < 0.02 {
+            s = "Focus deeper to grow the heart"
+        } else if charge > 0.97 {
+            s = "Full. Go deeper still"
         } else {
-            caption(&ctx, size: size, bursts == 0 ? "Growing · \(Int(growShown * 100))%" : "Growing · \(Int(growShown * 100))% · \(bursts) burst")
+            s = "Heart \(rn.bursts + 1) of \(rn.level.bursts) · \(Int(charge * 100))%"
         }
+        caption(&ctx, size: size, levelCaption(rn, fallback: s))
     }
 
-    private func spawnBurst() {
-        let r = Double(burstR)
-        var out: [Spark] = []
-        for i in 0..<110 {
+    // MARK: sparks
+
+    private func sparkBurst(at c: CGPoint, count: Int, speed: Double, hearts: Bool) {
+        for i in 0..<count {
             let a = Double.random(in: 0..<(2 * .pi))
-            let sp = Double.random(in: 0.35...1.0)
-            let kind = i < 16 ? 2 : (i % 3 == 0 ? 1 : 0)
-            out.append(Spark(x: cos(a) * r * 0.5 / 1000, y: sin(a) * r * 0.5 / 1000,
-                             vx: cos(a) * sp * 0.6, vy: sin(a) * sp * 0.6 - 0.05,
-                             born: t, life: Double.random(in: 1.6...2.8), size: Double.random(in: 2.5...8), kind: kind,
-                             spin: Double.random(in: -3...3)))
+            let sp = Double.random(in: 0.35...1.0) * speed
+            let kind = hearts && i < 16 ? 2 : (i % 3 == 0 ? 1 : 0)
+            sparks.append(Spark(x: Double(c.x) / 1000, y: Double(c.y) / 1000,
+                                vx: cos(a) * sp, vy: sin(a) * sp - 0.05,
+                                born: t, life: Double.random(in: 1.2...2.6), size: Double.random(in: 2.5...8), kind: kind,
+                                spin: Double.random(in: -3...3)))
         }
-        sparks = out
     }
 
-    /// Sparks are kept in units of a thousand points from the burst's centre, so they scale with the screen.
+    /// Sparks are kept in thousands of points, so their speeds read the same on any screen.
     private func drawSparks(_ ctx: inout GraphicsContext) {
-        guard !sparks.isEmpty else { return }
-        // the shock ring
+        // the heart's shock ring
         let bt = t - burstAt
         if bt >= 0 && bt < 1.2 {
-            let rr = Double(burstR) + bt * 520
+            let rr = burstR + bt * 520
             ctx.stroke(Path(ellipseIn: CGRect(x: Double(burstC.x) - rr, y: Double(burstC.y) - rr, width: rr * 2, height: rr * 2)),
                        with: .color(Color(red: 1, green: 0.7, blue: 0.78).opacity(0.5 * (1 - bt / 1.2))), lineWidth: 3)
         }
         for s in sparks {
-            let age = (t - s.born) / s.life
-            let a = cl(1 - age)
-            let p = CGPoint(x: Double(burstC.x) + s.x * 1000, y: Double(burstC.y) + s.y * 1000)
+            let a = cl(1 - (t - s.born) / s.life)
+            let p = CGPoint(x: s.x * 1000, y: s.y * 1000)
             switch s.kind {
             case 2:
-                // little hearts tumbling out
                 var g = ctx
                 g.translateBy(x: p.x, y: p.y)
                 g.rotate(by: .radians(s.spin * (t - s.born)))
@@ -547,11 +763,9 @@ final class PlayScene {
                          with: .color(Palette.amber.opacity(0.9 * a)))
             default:
                 ctx.fill(Path(ellipseIn: CGRect(x: Double(p.x) - s.size / 2, y: Double(p.y) - s.size / 2, width: s.size, height: s.size)),
-                         with: .radialGradient(Gradient(colors: [Color(red: 1, green: 0.8, blue: 0.85).opacity(a), Color(red: 0.95, green: 0.2, blue: 0.4).opacity(0)]),
+                         with: .radialGradient(Gradient(colors: [Color(red: 1, green: 0.92, blue: 0.85).opacity(a), Color(red: 0.95, green: 0.5, blue: 0.4).opacity(0)]),
                                                center: p, startRadius: 0, endRadius: s.size))
             }
         }
     }
 }
-
-fileprivate func frac(_ x: Double) -> Double { x - floor(x) }

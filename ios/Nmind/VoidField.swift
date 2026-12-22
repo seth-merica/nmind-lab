@@ -35,6 +35,8 @@ final class VoidField {
 
     /// A slow swell of light when you cross into a new world: rises over half a second, fades over two.
     func bloom() { bloomAt = u.time }
+    /// The world a level opens in; depth adds to it as you travel.
+    var worldOffset = 0
     /// A rare color world for a while: the colors drift through the whole spectrum and the pattern gets richer.
     func reward(seconds: Double) { rewardUntil = u.time + seconds }
 
@@ -59,7 +61,7 @@ final class VoidField {
         if running { Z = live.Z }
         let F = running ? live.F : 0.3
         let deep = VoidWorld.deep(Z)
-        let w = VoidField.world(VoidWorld.level(Z))
+        let w = VoidField.world(VoidWorld.level(Z) + worldOffset)
         if !started {
             started = true
             foldsNow = w.folds; foldsWant = w.folds; hueNow = w.hue; seedNow = w.seed
