@@ -421,6 +421,11 @@ final class Journey: ObservableObject {
             levelResult = LevelResult(level: r.level, won: r.won, stars: r.stars, improved: improved, seconds: r.elapsed,
                                       share: r.share, bestRun: r.bestRun, progress: r.progress, collected: r.collected,
                                       returns: r.returns)
+            // a level counts toward the streak once it's finished or played for a minute
+            if r.won || r.elapsed >= 60 {
+                levelResult?.streak = LevelStore.shared.countPlay()
+                if levelResult?.streak?.extended == true { Soundscape.shared.cleared() }
+            }
             if r.won { LevelStore.shared.selected = min(Levels.all.count, r.level.n + 1) }
             run = nil
         } else if sessionSeconds >= 20 {

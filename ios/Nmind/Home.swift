@@ -26,6 +26,8 @@ struct HomeView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
+            streakRow
+
             levelCard
 
             VStack(alignment: .leading, spacing: 12) {
@@ -72,6 +74,44 @@ struct HomeView: View {
         .background(RoundedRectangle(cornerRadius: 22).fill(Palette.glass))
         .overlay(RoundedRectangle(cornerRadius: 22).stroke(Palette.current, lineWidth: 1))
         .padding(.horizontal, 18)
+    }
+
+    /// The play streak: days in a row with a level played.
+    private var streakRow: some View {
+        let st = store.streak
+        let cur = st.current
+        let played = st.playedTodayCount
+        let line: String
+        if played > 0 {
+            line = played == 1 ? "1 level played today. You're set for today." : "\(played) levels played today. You're set for today."
+        } else if cur > 0 {
+            line = "Play a level today to keep it going."
+        } else {
+            line = "Play a level a day. Finish it, or stay with it for a minute."
+        }
+        return HStack(spacing: 12) {
+            Image(systemName: "flame.fill")
+                .font(.title2)
+                .foregroundStyle(cur > 0 ? Palette.amber : Palette.mist.opacity(0.45))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(cur == 0 ? "Start a streak" : (cur == 1 ? "1 day streak" : "\(cur) day streak"))
+                    .font(.subheadline.weight(.semibold)).foregroundStyle(Palette.foam)
+                Text(line).font(.caption).foregroundStyle(Palette.mist)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 4)
+            VStack(alignment: .trailing, spacing: 2) {
+                if st.best > 1 { Text("Best \(st.best)").font(.caption.weight(.semibold)).foregroundStyle(Palette.foam) }
+                if st.rests > 0 {
+                    Text(st.rests == 1 ? "1 rest day saved" : "\(st.rests) rest days saved")
+                        .font(.caption2).foregroundStyle(Palette.mist)
+                }
+                if st.totalPlayed > 0 { Text("\(st.totalPlayed) played").font(.caption2).foregroundStyle(Palette.mist) }
+            }
+        }
+        .padding(12)
+        .background(RoundedRectangle(cornerRadius: 16).fill(Palette.current.opacity(0.35)))
+        .accessibilityElement(children: .combine)
     }
 
     /// The selected level, ready to play.
@@ -253,6 +293,17 @@ struct LevelDoneCard: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
+            if let n = result.streak {
+                HStack(alignment: .top, spacing: 10) {
+                    Image(systemName: "flame.fill").font(.title3).foregroundStyle(Palette.amber)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(streakTitle(n)).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.foam)
+                        Text(streakLine(n)).font(.caption).foregroundStyle(Palette.mist)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+
             if result.won, let nx = following {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("NEXT · LEVEL \(nx.n)").font(.caption2.weight(.semibold)).tracking(1.2).foregroundStyle(Palette.teal)
@@ -284,6 +335,21 @@ struct LevelDoneCard: View {
         .background(RoundedRectangle(cornerRadius: 22).fill(Palette.glass))
         .overlay(RoundedRectangle(cornerRadius: 22).stroke(result.won ? Palette.amber.opacity(0.6) : Palette.current, lineWidth: 1))
         .padding(.horizontal, 18)
+    }
+
+    private func streakTitle(_ n: StreakNews) -> String {
+        if n.extended {
+            if n.days == 1 { return "Streak started: day 1" }
+            return "\(n.days) day streak" + (n.best ? ", your longest yet" : "")
+        }
+        return "\(n.days) day streak · \(n.today) levels today"
+    }
+
+    private func streakLine(_ n: StreakNews) -> String {
+        if n.earnedRest { return "7 days in a row earns a rest day, so one missed day won't break your streak." }
+        if n.usedRest { return "A saved rest day covered the day you missed." }
+        if n.extended { return "Play a level tomorrow to keep it going." }
+        return "Today already counts. Every level adds to your total."
     }
 
     private func check(_ ok: Bool, _ s: String) -> some View {

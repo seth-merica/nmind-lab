@@ -123,10 +123,51 @@ enum Levels {
     static func level(_ n: Int) -> Level? { all.first { $0.n == n } }
 }
 
+/// The play streak: days in a row with a level played. A level counts once you finish it or play
+/// it for a minute with your face in view. It forgives: every 7 days of streak earns a rest day
+/// (up to 2 saved), and a single missed day spends one instead of breaking the streak.
+struct PlayStreak: Codable {
+    var days = 0
+    var best = 0
+    var lastDay = ""
+    var rests = 0
+    var playedToday = 0
+    var totalPlayed = 0
+
+    static func day(_ offset: Int = 0) -> String {
+        let f = DateFormatter()
+        f.calendar = Calendar(identifier: .gregorian)
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd"
+        return f.string(from: Date().addingTimeInterval(Double(offset) * 86_400))
+    }
+
+    /// The streak as it stands right now: still alive if you played today or yesterday, or the
+    /// day before with a rest day saved.
+    var current: Int {
+        if lastDay == PlayStreak.day() || lastDay == PlayStreak.day(-1) { return days }
+        if lastDay == PlayStreak.day(-2) && rests > 0 { return days }
+        return 0
+    }
+    var playedTodayCount: Int { lastDay == PlayStreak.day() ? playedToday : 0 }
+}
+
+/// What a level played did to the streak, for the end-of-level card.
+struct StreakNews {
+    let days: Int
+    let extended: Bool      // the first level today, so the streak grew
+    let usedRest: Bool
+    let earnedRest: Bool
+    let today: Int
+    let best: Bool
+}
+
 /// Stars and progress, kept on this phone.
 final class LevelStore: ObservableObject {
     static let shared = LevelStore()
     private static let key = "nmind.levels.v1"
+    private static let streakKey = "nmind.streak.v1"
+    @Published private(set) var streak = PlayStreak()
 
     struct Best: Codable { var stars = 0; var seconds = 0.0; var share = 0.0 }
     @Published private(set) var best: [Int: Best] = [:]
@@ -138,8 +179,43 @@ final class LevelStore: ObservableObject {
            let b = try? JSONDecoder().decode([Int: Best].self, from: d) {
             best = b
         }
+        if let d = UserDefaults.standard.data(forKey: LevelStore.streakKey),
+           let st = try? JSONDecoder().decode(PlayStreak.self, from: d) {
+            streak = st
+        }
         selected = 1
         selected = nextUp
+    }
+
+    /// Counts a level played toward today and the streak.
+    func countPlay() -> StreakNews {
+        var st = streak
+        let today = PlayStreak.day()
+        var extended = false, usedRest = false, earnedRest = false
+        if st.lastDay == today {
+            st.playedToday += 1
+        } else {
+            if st.lastDay == PlayStreak.day(-1) {
+                st.days += 1
+            } else if st.lastDay == PlayStreak.day(-2) && st.rests > 0 {
+                st.rests -= 1
+                st.days += 1
+                usedRest = true
+            } else {
+                st.days = 1
+            }
+            extended = true
+            st.playedToday = 1
+            st.lastDay = today
+            if st.days % 7 == 0 && st.rests < 2 { st.rests += 1; earnedRest = true }
+        }
+        st.totalPlayed += 1
+        let newBest = st.days > st.best && st.days > 1
+        st.best = max(st.best, st.days)
+        streak = st
+        if let d = try? JSONEncoder().encode(st) { UserDefaults.standard.set(d, forKey: LevelStore.streakKey) }
+        return StreakNews(days: st.days, extended: extended, usedRest: usedRest, earnedRest: earnedRest,
+                          today: st.playedToday, best: newBest && extended)
     }
 
     func stars(_ n: Int) -> Int { best[n]?.stars ?? 0 }
@@ -255,4 +331,5 @@ struct LevelResult {
     let progress: Double
     let collected: Int
     let returns: Int
+    var streak: StreakNews? = nil
 }
