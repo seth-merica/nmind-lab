@@ -137,12 +137,12 @@ final class VoidField {
         // there without stutter and without overshoot. The ring and everything drawn on the
         // target read this same point, so they move as one.
         let wantX = running ? live.tx : 0.5, wantY = running ? live.ty : Engine.homeY
-        let w = running && live.steering ? 17.0 : 10.0
+        let om = running && live.steering ? 17.0 : 10.0
         var left = dt
         while left > 1e-6 {
             let h = min(left, 1.0 / 240)
-            vx += (w * w * (wantX - u.tx) - 2 * w * vx) * h
-            vy += (w * w * (wantY - u.ty) - 2 * w * vy) * h
+            vx += (om * om * (wantX - u.tx) - 2 * om * vx) * h
+            vy += (om * om * (wantY - u.ty) - 2 * om * vy) * h
             u.tx += vx * h
             u.ty += vy * h
             left -= h
