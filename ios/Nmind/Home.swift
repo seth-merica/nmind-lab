@@ -290,7 +290,8 @@ struct LevelDoneCard: View {
                     check(true, "Finish the level")
                     check(result.bestRun >= lv.hold, "Stay green for \(Journey.mmss(lv.hold)) in a row (best \(Journey.mmss(result.bestRun)))")
                     if lv.collectibles > 0 {
-                        check(result.collected >= lv.collectibles, "Gather \(lv.threeStar) (\(result.collected) of \(lv.collectibles))")
+                        check(result.collected >= lv.collectibles && (!lv.pops || result.pops == 0),
+                              "Gather \(lv.threeStar) (\(result.collected) of \(lv.collectibles)\(lv.pops ? ", \(result.pops) popped" : ""))")
                     } else {
                         check(result.share >= lv.share, "\(lv.threeStar) (you had \(Int((result.share * 100).rounded()))%)")
                     }

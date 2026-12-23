@@ -66,6 +66,12 @@ final class Soundscape {
     /// A level complete: a long rising arpeggio that rings out.
     func complete() { synth.completeCount &+= 1 }
 
+    /// The balloon bumps something: one soft low note.
+    func bump() { synth.bumpCount &+= 1 }
+
+    /// The balloon pops: a quick bright pluck falling to a low note.
+    func pop() { synth.popCount &+= 1 }
+
     /// A dive: the bass rises and a swell of air rushes past.
     func dive() { synth.diveCount &+= 1 }
 
@@ -123,11 +129,11 @@ final class Synth {
     /// how fast you travel (0 to 1) and whether a dive is on (0 to 1)
     var drive = 0.0, surge = 0.0
     var rootHz = 73.42
-    var bloomCount = 0, clearCount = 0, steerCount = 0, endCount = 0, diveCount = 0, completeCount = 0
+    var bloomCount = 0, clearCount = 0, steerCount = 0, endCount = 0, diveCount = 0, completeCount = 0, bumpCount = 0, popCount = 0
 
     // audio thread state
     private(set) var sr = 48_000.0
-    private var seenBloom = 0, seenClear = 0, seenSteer = 0, seenEnd = 0, seenDive = 0, seenComplete = 0
+    private var seenBloom = 0, seenClear = 0, seenSteer = 0, seenEnd = 0, seenDive = 0, seenComplete = 0, seenBump = 0, seenPop = 0
     private var gain = 0.0, f = 0.3, m = 0.0, d = 0.0, root = 73.42
     private var dr = 0.0, sg = 0.0, bright = 0.3
     // the pulse: a soft double beat, like a heart, that quickens and deepens as you dive
@@ -257,6 +263,18 @@ final class Synth {
                     ring(r4 * q, 0.065, tau: 3.0 + 0.5 * Double(n), delay: 0.14 * Double(n), pan: 0.3 + 0.1 * Double(n))
                 }
                 ring(r4 / 2, 0.08, tau: 5.0, delay: 0.7, pan: 0.5)
+            }
+        }
+        if bumpCount != seenBump {
+            seenBump = bumpCount
+            if on { ring(root * 2, 0.07, tau: 0.5, pan: 0.5, ratio2: 2.0, mix2: 0.2) }
+        }
+        if popCount != seenPop {
+            seenPop = popCount
+            if on {
+                ring(r4 * 2, 0.07, tau: 0.18, pan: 0.5, ratio2: 3.1, mix2: 0.4)
+                ring(r4, 0.06, tau: 0.6, delay: 0.06, pan: 0.45)
+                ring(root * 2, 0.09, tau: 1.4, delay: 0.12, pan: 0.55)
             }
         }
         if steerCount != seenSteer {

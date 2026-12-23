@@ -1,0 +1,522 @@
+import SwiftUI
+
+// The balloon's world: each balloon level flies over a real place, drawn in layers of light and
+// colour so it reads as that place. The ground stays where it is; only the balloon moves with
+// your eyes, and the land slides past slowly, the far layers slower than the near, as you fly.
+//
+// Fixed lines, as fractions of the screen's height: the horizon at 0.70, and the near ground
+// (where the balloon starts) from 0.80 down.
+
+fileprivate func cl(_ x: Double, _ a: Double = 0, _ b: Double = 1) -> Double { min(b, max(a, x)) }
+fileprivate func mix(_ a: Double, _ b: Double, _ t: Double) -> Double { a + (b - a) * t }
+fileprivate func frac(_ x: Double) -> Double { x - floor(x) }
+fileprivate func rgb(_ r: Double, _ g: Double, _ b: Double, _ a: Double = 1) -> Color { Color(red: r, green: g, blue: b).opacity(a) }
+fileprivate func pmod(_ x: Double, _ m: Double) -> Double { let r = x.truncatingRemainder(dividingBy: m); return r < 0 ? r + m : r }
+
+enum Obstacle { case birds, kite, spire }
+
+enum Place: String, CaseIterable {
+    case bigSur, stPete, kohSamui, rio, manila, cappadocia, grandCanyon
+
+    static let horizon = 0.70
+    static let ground = 0.80
+
+    var name: String {
+        switch self {
+        case .bigSur: return "Big Sur, California"
+        case .stPete: return "St. Petersburg, Florida"
+        case .kohSamui: return "Koh Samui, Thailand"
+        case .rio: return "Rio de Janeiro, Brazil"
+        case .manila: return "Manila Bay, Philippines"
+        case .cappadocia: return "Cappadocia, Türkiye"
+        case .grandCanyon: return "Grand Canyon, Arizona"
+        }
+    }
+
+    var night: Bool { self == .cappadocia }
+
+    /// what stands in the balloon's way here
+    var obstacles: [Obstacle] {
+        switch self {
+        case .bigSur: return [.birds, .spire]
+        case .stPete, .kohSamui, .rio, .manila: return [.birds, .kite]
+        case .cappadocia, .grandCanyon: return [.spire, .birds]
+        }
+    }
+
+    // MARK: drawing
+
+    /// The whole scene behind the balloon. `scroll` grows as you fly forward.
+    func draw(_ ctx: inout GraphicsContext, size: CGSize, scroll: Double, t: Double) {
+        let w = Double(size.width), h = Double(size.height)
+        sky(&ctx, w: w, h: h, t: t, scroll: scroll)
+        switch self {
+        case .bigSur: bigSur(&ctx, w: w, h: h, s: scroll, t: t)
+        case .stPete: stPete(&ctx, w: w, h: h, s: scroll, t: t)
+        case .kohSamui: kohSamui(&ctx, w: w, h: h, s: scroll, t: t)
+        case .rio: rio(&ctx, w: w, h: h, s: scroll, t: t)
+        case .manila: manila(&ctx, w: w, h: h, s: scroll, t: t)
+        case .cappadocia: cappadocia(&ctx, w: w, h: h, s: scroll, t: t)
+        case .grandCanyon: grandCanyon(&ctx, w: w, h: h, s: scroll, t: t)
+        }
+    }
+
+    private var skyStops: [(Color, Double)] {
+        switch self {
+        case .bigSur: return [(rgb(0.34, 0.55, 0.82), 0), (rgb(0.66, 0.79, 0.92), 0.45), (rgb(0.99, 0.86, 0.72), 0.70)]
+        case .stPete: return [(rgb(0.22, 0.52, 0.88), 0), (rgb(0.55, 0.78, 0.95), 0.5), (rgb(0.92, 0.94, 0.90), 0.70)]
+        case .kohSamui: return [(rgb(0.10, 0.45, 0.85), 0), (rgb(0.42, 0.74, 0.95), 0.5), (rgb(0.86, 0.95, 0.96), 0.70)]
+        case .rio: return [(rgb(0.25, 0.42, 0.78), 0), (rgb(0.72, 0.68, 0.84), 0.48), (rgb(1.0, 0.78, 0.60), 0.70)]
+        case .manila: return [(rgb(0.20, 0.14, 0.40), 0), (rgb(0.82, 0.38, 0.42), 0.45), (rgb(1.0, 0.72, 0.36), 0.70)]
+        case .cappadocia: return [(rgb(0.02, 0.03, 0.10), 0), (rgb(0.08, 0.10, 0.28), 0.5), (rgb(0.55, 0.32, 0.45), 0.70)]
+        case .grandCanyon: return [(rgb(0.28, 0.50, 0.80), 0), (rgb(0.70, 0.76, 0.88), 0.45), (rgb(1.0, 0.82, 0.62), 0.70)]
+        }
+    }
+
+    /// where the sun sits (fractions), its size, and its colour; nil at night
+    private var sun: (x: Double, y: Double, r: Double, core: Color, glow: Color)? {
+        switch self {
+        case .bigSur: return (0.78, 0.50, 0.045, rgb(1, 0.98, 0.9), rgb(1, 0.85, 0.6))
+        case .stPete: return (0.25, 0.22, 0.04, rgb(1, 1, 0.95), rgb(1, 0.95, 0.75))
+        case .kohSamui: return (0.82, 0.18, 0.04, rgb(1, 1, 0.95), rgb(1, 0.97, 0.8))
+        case .rio: return (0.30, 0.48, 0.05, rgb(1, 0.95, 0.82), rgb(1, 0.70, 0.45))
+        case .manila: return (0.55, 0.63, 0.085, rgb(1, 0.88, 0.55), rgb(1, 0.50, 0.25))
+        case .cappadocia: return nil
+        case .grandCanyon: return (0.20, 0.40, 0.045, rgb(1, 0.97, 0.88), rgb(1, 0.80, 0.55))
+        }
+    }
+
+    private func sky(_ ctx: inout GraphicsContext, w: Double, h: Double, t: Double, scroll: Double) {
+        let stops = skyStops.map { Gradient.Stop(color: $0.0, location: $0.1) }
+        ctx.fill(Path(CGRect(x: 0, y: 0, width: w, height: h)),
+                 with: .linearGradient(Gradient(stops: stops), startPoint: .zero, endPoint: CGPoint(x: 0, y: h)))
+        if night {
+            for i in 0..<110 {
+                let sx = frac(Double(i) * 0.6180339 + 0.11) * w
+                let sy = frac(Double(i) * 0.4142135 + 0.37) * h * 0.62
+                let tw = 0.65 + 0.35 * sin(t * 0.6 + Double(i) * 1.7)
+                let r = 0.5 + 1.3 * frac(Double(i) * 0.7548)
+                ctx.fill(Path(ellipseIn: CGRect(x: sx - r, y: sy - r, width: r * 2, height: r * 2)),
+                         with: .color(rgb(0.95, 0.97, 1, 0.8 * tw)))
+            }
+            // a thin moon
+            let mx = 0.78 * w, my = 0.16 * h, mr = 0.035 * min(w, h)
+            ctx.fill(Path(ellipseIn: CGRect(x: mx - mr * 3, y: my - mr * 3, width: mr * 6, height: mr * 6)),
+                     with: .radialGradient(Gradient(colors: [rgb(0.9, 0.92, 1, 0.25), .clear]), center: CGPoint(x: mx, y: my), startRadius: 0, endRadius: mr * 3))
+            var moon = Path(ellipseIn: CGRect(x: mx - mr, y: my - mr, width: mr * 2, height: mr * 2))
+            moon.addEllipse(in: CGRect(x: mx - mr * 0.55, y: my - mr * 1.1, width: mr * 2, height: mr * 2))
+            ctx.fill(moon, with: .color(rgb(0.96, 0.95, 0.88)), style: FillStyle(eoFill: true))
+        }
+        if let s = sun {
+            let c = CGPoint(x: s.x * w, y: s.y * h)
+            let r = s.r * min(w, h)
+            ctx.fill(Path(CGRect(x: 0, y: 0, width: w, height: h)),
+                     with: .radialGradient(Gradient(colors: [s.glow.opacity(0.55), s.glow.opacity(0.18), .clear]),
+                                           center: c, startRadius: r, endRadius: r * 9))
+            ctx.fill(Path(ellipseIn: CGRect(x: s.x * w - r, y: s.y * h - r, width: r * 2, height: r * 2)),
+                     with: .radialGradient(Gradient(colors: [s.core, s.core, s.glow]), center: c, startRadius: 0, endRadius: r))
+        }
+        // high soft clouds drifting slowly
+        for i in 0..<5 {
+            let seed = Double(i)
+            let x = (pmod(frac(seed * 0.381966 + 0.2) * 1.8 - scroll * 0.05 - t * 0.004, 1.8) - 0.3) * w
+            let y = (0.08 + 0.34 * frac(seed * 0.5698 + 0.13)) * h
+            let sc = (0.7 + 0.6 * frac(seed * 0.91)) * min(w, h) / 420
+            cloud(&ctx, x: x, y: y, s: sc, alpha: night ? 0.10 : 0.55)
+        }
+    }
+
+    private func cloud(_ ctx: inout GraphicsContext, x: Double, y: Double, s: Double, alpha: Double) {
+        let puffs: [(Double, Double, Double)] = [(-60, 6, 30), (-28, -10, 40), (12, -18, 48), (52, -2, 36), (84, 8, 24), (8, 10, 44)]
+        let lit = night ? rgb(0.7, 0.72, 0.85) : rgb(1, 1, 1)
+        let shade = night ? rgb(0.3, 0.3, 0.45) : rgb(0.82, 0.84, 0.92)
+        for (dx, dy, r) in puffs {
+            let cx = x + dx * s, cy = y + dy * s, rr = r * s
+            ctx.fill(Path(ellipseIn: CGRect(x: cx - rr, y: cy - rr, width: rr * 2, height: rr * 2)),
+                     with: .radialGradient(Gradient(colors: [lit.opacity(alpha), shade.opacity(alpha * 0.7), shade.opacity(0)]),
+                                           center: CGPoint(x: cx - rr * 0.25, y: cy - rr * 0.35), startRadius: 0, endRadius: rr))
+        }
+    }
+
+    // a layer of land: a ridge line made of slow waves, filled down to `bottom`
+    private func ridge(_ ctx: inout GraphicsContext, w: Double, h: Double, base: Double, amp: Double, seed: Double,
+                       shift: Double, top: Color, bottom: Color, bottomY: Double = 1.02, shape: (Double) -> Double = { _ in 1 }) {
+        var p = Path()
+        p.move(to: CGPoint(x: 0, y: bottomY * h))
+        var x = 0.0
+        while x <= w + 6 {
+            let u = x / w + shift
+            let n = 0.55 * sin(u * 4.1 + seed) + 0.3 * sin(u * 9.7 + seed * 2.3) + 0.15 * sin(u * 23.0 + seed * 0.7)
+            let y = (base - amp * (0.5 + 0.5 * n) * shape(x / w)) * h
+            p.addLine(to: CGPoint(x: x, y: y))
+            x += 6
+        }
+        p.addLine(to: CGPoint(x: w, y: bottomY * h))
+        p.closeSubpath()
+        ctx.fill(p, with: .linearGradient(Gradient(colors: [top, bottom]),
+                                          startPoint: CGPoint(x: 0, y: (base - amp) * h), endPoint: CGPoint(x: 0, y: bottomY * h)))
+    }
+
+    private func water(_ ctx: inout GraphicsContext, w: Double, h: Double, top: Color, deep: Color, t: Double, glintX: Double?) {
+        let y0 = Place.horizon * h
+        ctx.fill(Path(CGRect(x: 0, y: y0, width: w, height: h - y0)),
+                 with: .linearGradient(Gradient(colors: [top, deep]), startPoint: CGPoint(x: 0, y: y0), endPoint: CGPoint(x: 0, y: h)))
+        // a slow shimmer of light on the water, no flicker: each line fades in and out over seconds
+        for i in 0..<40 {
+            let fy = frac(Double(i) * 0.618 + 0.05)
+            let y = y0 + fy * fy * (h - y0)
+            let cx = (glintX ?? frac(Double(i) * 0.37 + 0.2)) * w + (frac(Double(i) * 0.733) - 0.5) * w * (0.15 + 0.6 * fy)
+            let len = (6 + 30 * fy) * (glintX == nil ? 0.7 : 1.2)
+            let a = (glintX == nil ? 0.18 : 0.35) * (0.5 + 0.5 * sin(t * 0.8 + Double(i) * 2.1))
+            var l = Path()
+            l.move(to: CGPoint(x: cx - len, y: y)); l.addLine(to: CGPoint(x: cx + len, y: y))
+            ctx.stroke(l, with: .color(Color.white.opacity(a)), lineWidth: 1 + fy)
+        }
+    }
+
+    /// screen x of something that repeats every `period` screen widths and slides at `speed`
+    private func loopX(_ x0: Double, _ s: Double, _ speed: Double, _ period: Double, _ w: Double) -> Double {
+        (pmod(x0 - s * speed + 0.4, period) - 0.4) * w
+    }
+
+    private func palm(_ ctx: inout GraphicsContext, x: Double, y: Double, height hh: Double, lean: Double, t: Double, dark: Bool = false) {
+        let top = CGPoint(x: x + lean * hh, y: y - hh)
+        var trunk = Path()
+        trunk.move(to: CGPoint(x: x, y: y))
+        trunk.addQuadCurve(to: top, control: CGPoint(x: x + lean * hh * 0.2, y: y - hh * 0.55))
+        ctx.stroke(trunk, with: .color(dark ? rgb(0.08, 0.06, 0.10) : rgb(0.45, 0.33, 0.20)), style: StrokeStyle(lineWidth: max(2, hh * 0.06), lineCap: .round))
+        let sway = 0.06 * sin(t * 0.7 + x)
+        for k in 0..<8 {
+            let a = Double(k) / 8 * 2 * Double.pi + sway
+            let len = hh * (0.38 + 0.08 * sin(Double(k) * 1.7))
+            let tip = CGPoint(x: Double(top.x) + cos(a) * len, y: Double(top.y) + sin(a) * len * 0.45 + len * 0.35)
+            var f = Path()
+            f.move(to: top)
+            f.addQuadCurve(to: tip, control: CGPoint(x: Double(top.x) + cos(a) * len * 0.6, y: Double(top.y) - len * 0.25))
+            ctx.stroke(f, with: .color(dark ? rgb(0.06, 0.07, 0.08) : rgb(0.12, 0.42, 0.22)), style: StrokeStyle(lineWidth: max(2, hh * 0.05), lineCap: .round))
+        }
+    }
+
+    private func sand(_ ctx: inout GraphicsContext, w: Double, h: Double, light: Color, dark: Color) {
+        var p = Path()
+        let y0 = Place.ground * h
+        p.move(to: CGPoint(x: 0, y: h + 4))
+        var x = 0.0
+        while x <= w + 6 {
+            p.addLine(to: CGPoint(x: x, y: y0 + 6 * sin(x / w * 5.3) + 4 * sin(x / w * 13.1)))
+            x += 6
+        }
+        p.addLine(to: CGPoint(x: w, y: h + 4))
+        p.closeSubpath()
+        ctx.fill(p, with: .linearGradient(Gradient(colors: [light, dark]), startPoint: CGPoint(x: 0, y: y0), endPoint: CGPoint(x: 0, y: h)))
+    }
+
+    // MARK: places
+
+    private func bigSur(_ ctx: inout GraphicsContext, w: Double, h: Double, s: Double, t: Double) {
+        // coast range, hazy blue, rising toward the left
+        ridge(&ctx, w: w, h: h, base: 0.70, amp: 0.20, seed: 1.2, shift: s * 0.02,
+              top: rgb(0.48, 0.58, 0.70), bottom: rgb(0.40, 0.50, 0.60), shape: { 1.3 - 0.9 * $0 })
+        water(&ctx, w: w, h: h, top: rgb(0.22, 0.48, 0.66), deep: rgb(0.06, 0.22, 0.38), t: t, glintX: 0.78)
+        // the headlands and Bixby Creek Bridge
+        let bx = loopX(0.55, s, 0.08, 2.2, w)
+        let span = 0.55 * w, deckY = 0.625 * h, footY = 0.72 * h
+        var cliffL = Path()
+        cliffL.move(to: CGPoint(x: bx - span * 0.75, y: footY + 0.04 * h))
+        cliffL.addLine(to: CGPoint(x: bx - span * 0.65, y: deckY - 0.01 * h))
+        cliffL.addLine(to: CGPoint(x: bx - span * 0.02, y: deckY + 0.004 * h))
+        cliffL.addLine(to: CGPoint(x: bx + 0.04 * span, y: footY + 0.06 * h))
+        cliffL.closeSubpath()
+        var cliffR = Path()
+        cliffR.move(to: CGPoint(x: bx + span * 0.96, y: footY + 0.06 * h))
+        cliffR.addLine(to: CGPoint(x: bx + span * 1.02, y: deckY + 0.004 * h))
+        cliffR.addLine(to: CGPoint(x: bx + span * 1.6, y: deckY - 0.03 * h))
+        cliffR.addLine(to: CGPoint(x: bx + span * 1.7, y: footY + 0.06 * h))
+        cliffR.closeSubpath()
+        for c in [cliffL, cliffR] {
+            ctx.fill(c, with: .linearGradient(Gradient(colors: [rgb(0.30, 0.42, 0.26), rgb(0.42, 0.34, 0.26)]),
+                                              startPoint: CGPoint(x: 0, y: deckY), endPoint: CGPoint(x: 0, y: footY + 0.05 * h)))
+        }
+        let concrete = rgb(0.90, 0.88, 0.82)
+        var arch = Path()
+        arch.move(to: CGPoint(x: bx + span * 0.04, y: footY))
+        arch.addQuadCurve(to: CGPoint(x: bx + span * 0.96, y: footY), control: CGPoint(x: bx + span * 0.5, y: deckY - 0.03 * h))
+        ctx.stroke(arch, with: .color(concrete), lineWidth: max(2, w * 0.008))
+        var deck = Path()
+        deck.move(to: CGPoint(x: bx - span * 0.02, y: deckY)); deck.addLine(to: CGPoint(x: bx + span * 1.02, y: deckY))
+        ctx.stroke(deck, with: .color(concrete), lineWidth: max(2, w * 0.007))
+        for k in 1..<12 {
+            let f = Double(k) / 12
+            let x = bx + span * (0.04 + 0.92 * f)
+            // the arch is a quadratic curve, so its height at this column is easy to find
+            let archY = (1 - f) * (1 - f) * footY + 2 * f * (1 - f) * (deckY - 0.03 * h) + f * f * footY
+            var col = Path()
+            col.move(to: CGPoint(x: x, y: deckY)); col.addLine(to: CGPoint(x: x, y: archY))
+            ctx.stroke(col, with: .color(concrete.opacity(0.85)), lineWidth: max(1, w * 0.003))
+        }
+        // near clifftop with wind-shaped cypress
+        ridge(&ctx, w: w, h: h, base: Place.ground + 0.02, amp: 0.05, seed: 3.1, shift: s * 0.25,
+              top: rgb(0.40, 0.52, 0.28), bottom: rgb(0.22, 0.30, 0.16))
+        for k in 0..<2 {
+            let x = loopX(0.15 + 0.9 * Double(k), s, 0.25, 1.9, w)
+            let y = Place.ground * h + 6
+            var trunk = Path()
+            trunk.move(to: CGPoint(x: x, y: y)); trunk.addLine(to: CGPoint(x: x + 8, y: y - 0.07 * h))
+            ctx.stroke(trunk, with: .color(rgb(0.25, 0.18, 0.12)), lineWidth: 4)
+            for (dx, dy, rx, ry) in [(-20.0, -0.085, 46.0, 12.0), (14.0, -0.095, 40.0, 11.0), (-2.0, -0.11, 30.0, 9.0)] {
+                ctx.fill(Path(ellipseIn: CGRect(x: x + dx - rx, y: y + dy * h - ry, width: rx * 2, height: ry * 2)),
+                         with: .color(rgb(0.12, 0.26, 0.16)))
+            }
+        }
+    }
+
+    private func stPete(_ ctx: inout GraphicsContext, w: Double, h: Double, s: Double, t: Double) {
+        water(&ctx, w: w, h: h, top: rgb(0.40, 0.72, 0.78), deep: rgb(0.08, 0.40, 0.50), t: t, glintX: nil)
+        // the Sunshine Skyway: a long low causeway rising to the yellow cable-stayed span
+        let bx = loopX(0.5, s, 0.06, 2.4, w)
+        let deckBase = 0.695 * h, deckTop = 0.655 * h
+        var deck = Path()
+        deck.move(to: CGPoint(x: bx - 0.9 * w, y: deckBase))
+        deck.addLine(to: CGPoint(x: bx - 0.30 * w, y: deckBase))
+        deck.addQuadCurve(to: CGPoint(x: bx + 0.30 * w, y: deckBase), control: CGPoint(x: bx, y: deckTop - 0.03 * h))
+        deck.addLine(to: CGPoint(x: bx + 0.9 * w, y: deckBase))
+        ctx.stroke(deck, with: .color(rgb(0.92, 0.92, 0.90)), lineWidth: 3)
+        let yellow = rgb(1.0, 0.80, 0.18)
+        for side in [-1.0, 1.0] {
+            let px = bx + side * 0.11 * w
+            let topY = 0.54 * h
+            let deckAt = deckTop - 0.005 * h
+            var pylon = Path()
+            pylon.move(to: CGPoint(x: px, y: topY)); pylon.addLine(to: CGPoint(x: px, y: deckBase + 0.012 * h))
+            ctx.stroke(pylon, with: .color(rgb(0.95, 0.95, 0.92)), lineWidth: 4)
+            for k in 1...7 {
+                let f = Double(k) / 7
+                for dir in [-1.0, 1.0] {
+                    var c = Path()
+                    c.move(to: CGPoint(x: px, y: topY + 0.006 * h * Double(k)))
+                    c.addLine(to: CGPoint(x: px + dir * 0.1 * w * f, y: deckAt + 0.01 * h * f))
+                    ctx.stroke(c, with: .color(yellow.opacity(0.95)), lineWidth: 1.3)
+                }
+            }
+        }
+        sand(&ctx, w: w, h: h, light: rgb(0.97, 0.92, 0.80), dark: rgb(0.86, 0.78, 0.62))
+        for k in 0..<3 {
+            let x = loopX(0.1 + 0.55 * Double(k), s, 0.25, 1.7, w)
+            palm(&ctx, x: x, y: Place.ground * h + 8, height: 0.12 * h * (0.8 + 0.2 * Double(k % 2)), lean: 0.18 - 0.12 * Double(k), t: t)
+        }
+    }
+
+    private func kohSamui(_ ctx: inout GraphicsContext, w: Double, h: Double, s: Double, t: Double) {
+        // limestone islands of Ang Thong on the horizon
+        for k in 0..<3 {
+            let x = loopX(0.2 + 0.45 * Double(k), s, 0.03, 1.6, w)
+            var isl = Path()
+            let r = (0.07 + 0.03 * Double(k)) * w
+            isl.move(to: CGPoint(x: x - r, y: Place.horizon * h))
+            isl.addCurve(to: CGPoint(x: x + r, y: Place.horizon * h), control1: CGPoint(x: x - r * 0.6, y: (Place.horizon - 0.07) * h),
+                         control2: CGPoint(x: x + r * 0.3, y: (Place.horizon - 0.08) * h))
+            ctx.fill(isl, with: .color(rgb(0.36, 0.55, 0.52)))
+        }
+        water(&ctx, w: w, h: h, top: rgb(0.30, 0.82, 0.80), deep: rgb(0.04, 0.50, 0.62), t: t, glintX: 0.82)
+        // the Big Buddha, gold on his hill
+        let bx = loopX(0.62, s, 0.08, 2.0, w)
+        var hill = Path()
+        hill.move(to: CGPoint(x: bx - 0.22 * w, y: 0.73 * h))
+        hill.addQuadCurve(to: CGPoint(x: bx + 0.22 * w, y: 0.73 * h), control: CGPoint(x: bx, y: 0.60 * h))
+        ctx.fill(hill, with: .linearGradient(Gradient(colors: [rgb(0.24, 0.55, 0.28), rgb(0.12, 0.36, 0.18)]),
+                                             startPoint: CGPoint(x: 0, y: 0.62 * h), endPoint: CGPoint(x: 0, y: 0.73 * h)))
+        let gold = Gradient(colors: [rgb(1.0, 0.92, 0.55), rgb(0.92, 0.70, 0.20), rgb(0.62, 0.42, 0.10)])
+        let u = 0.012 * h
+        let baseY = 0.66 * h
+        ctx.fill(Path(roundedRect: CGRect(x: bx - 3.2 * u, y: baseY - 0.8 * u, width: 6.4 * u, height: 1.6 * u), cornerRadius: u * 0.6),
+                 with: .linearGradient(gold, startPoint: CGPoint(x: bx - 3 * u, y: baseY - u), endPoint: CGPoint(x: bx + 3 * u, y: baseY + u)))
+        ctx.fill(Path(ellipseIn: CGRect(x: bx - 2.6 * u, y: baseY - 2.6 * u, width: 5.2 * u, height: 2.6 * u)),
+                 with: .linearGradient(gold, startPoint: CGPoint(x: bx - 2 * u, y: baseY - 3 * u), endPoint: CGPoint(x: bx + 2 * u, y: baseY)))
+        ctx.fill(Path(roundedRect: CGRect(x: bx - 1.3 * u, y: baseY - 5.6 * u, width: 2.6 * u, height: 3.6 * u), cornerRadius: u),
+                 with: .linearGradient(gold, startPoint: CGPoint(x: bx - u, y: baseY - 6 * u), endPoint: CGPoint(x: bx + u, y: baseY - 2 * u)))
+        ctx.fill(Path(ellipseIn: CGRect(x: bx - 0.9 * u, y: baseY - 7.4 * u, width: 1.8 * u, height: 2 * u)),
+                 with: .linearGradient(gold, startPoint: CGPoint(x: bx - u, y: baseY - 7.5 * u), endPoint: CGPoint(x: bx + u, y: baseY - 5.5 * u)))
+        var tip = Path()
+        tip.move(to: CGPoint(x: bx - 0.35 * u, y: baseY - 7.2 * u)); tip.addLine(to: CGPoint(x: bx, y: baseY - 8.6 * u))
+        tip.addLine(to: CGPoint(x: bx + 0.35 * u, y: baseY - 7.2 * u)); tip.closeSubpath()
+        ctx.fill(tip, with: .color(rgb(0.95, 0.78, 0.30)))
+        // a longtail boat
+        let lx = loopX(0.3, s, 0.15, 1.5, w), ly = 0.76 * h + 2 * sin(t * 0.9)
+        var hull = Path()
+        hull.move(to: CGPoint(x: lx - 30, y: ly)); hull.addQuadCurve(to: CGPoint(x: lx + 34, y: ly - 10), control: CGPoint(x: lx + 6, y: ly + 7))
+        hull.addLine(to: CGPoint(x: lx - 30, y: ly - 3)); hull.closeSubpath()
+        ctx.fill(hull, with: .color(rgb(0.45, 0.28, 0.16)))
+        for (i, c) in [rgb(0.95, 0.3, 0.3), rgb(0.3, 0.6, 0.95), rgb(1, 0.85, 0.3)].enumerated() {
+            var rib = Path()
+            rib.move(to: CGPoint(x: lx + 34, y: ly - 10)); rib.addLine(to: CGPoint(x: lx + 30 - Double(i) * 3, y: ly - 18 + Double(i) * 2))
+            ctx.stroke(rib, with: .color(c), lineWidth: 1.5)
+        }
+        sand(&ctx, w: w, h: h, light: rgb(0.99, 0.96, 0.88), dark: rgb(0.92, 0.85, 0.70))
+        for k in 0..<3 {
+            let x = loopX(0.05 + 0.5 * Double(k), s, 0.25, 1.6, w)
+            palm(&ctx, x: x, y: Place.ground * h + 8, height: 0.15 * h, lean: 0.35 - 0.25 * Double(k % 2), t: t)
+        }
+    }
+
+    private func rio(_ ctx: inout GraphicsContext, w: Double, h: Double, s: Double, t: Double) {
+        // Corcovado, with the statue of Christ the Redeemer on its summit
+        let cx = loopX(0.18, s, 0.03, 1.8, w)
+        var cor = Path()
+        cor.move(to: CGPoint(x: cx - 0.25 * w, y: Place.horizon * h))
+        cor.addCurve(to: CGPoint(x: cx, y: 0.47 * h), control1: CGPoint(x: cx - 0.12 * w, y: 0.66 * h), control2: CGPoint(x: cx - 0.04 * w, y: 0.5 * h))
+        cor.addCurve(to: CGPoint(x: cx + 0.3 * w, y: Place.horizon * h), control1: CGPoint(x: cx + 0.05 * w, y: 0.52 * h), control2: CGPoint(x: cx + 0.14 * w, y: 0.66 * h))
+        cor.closeSubpath()
+        ctx.fill(cor, with: .linearGradient(Gradient(colors: [rgb(0.30, 0.42, 0.40), rgb(0.20, 0.34, 0.28)]),
+                                            startPoint: CGPoint(x: 0, y: 0.47 * h), endPoint: CGPoint(x: 0, y: Place.horizon * h)))
+        let u = 0.006 * h
+        ctx.fill(Path(CGRect(x: cx - 0.5 * u, y: 0.47 * h - 5 * u, width: u, height: 5 * u)), with: .color(rgb(0.95, 0.94, 0.9)))
+        ctx.fill(Path(CGRect(x: cx - 2.4 * u, y: 0.47 * h - 4.2 * u, width: 4.8 * u, height: 0.7 * u)), with: .color(rgb(0.95, 0.94, 0.9)))
+        ctx.fill(Path(ellipseIn: CGRect(x: cx - 0.55 * u, y: 0.47 * h - 6 * u, width: 1.1 * u, height: 1.1 * u)), with: .color(rgb(0.95, 0.94, 0.9)))
+        water(&ctx, w: w, h: h, top: rgb(0.26, 0.48, 0.66), deep: rgb(0.08, 0.24, 0.42), t: t, glintX: 0.3)
+        // Sugarloaf and Urca, with the cable car line
+        let sx = loopX(0.66, s, 0.07, 2.0, w)
+        func dome(_ x: Double, _ hw: Double, _ top: Double) -> Path {
+            var p = Path()
+            p.move(to: CGPoint(x: x - hw, y: 0.72 * h))
+            p.addCurve(to: CGPoint(x: x, y: top * h), control1: CGPoint(x: x - hw * 0.9, y: (top + 0.04) * h), control2: CGPoint(x: x - hw * 0.5, y: top * h))
+            p.addCurve(to: CGPoint(x: x + hw, y: 0.72 * h), control1: CGPoint(x: x + hw * 0.5, y: top * h), control2: CGPoint(x: x + hw * 0.9, y: (top + 0.04) * h))
+            p.closeSubpath()
+            return p
+        }
+        let rock = GraphicsContext.Shading.linearGradient(Gradient(colors: [rgb(0.48, 0.46, 0.44), rgb(0.24, 0.36, 0.26)]),
+                                                          startPoint: CGPoint(x: 0, y: 0.52 * h), endPoint: CGPoint(x: 0, y: 0.72 * h))
+        ctx.fill(dome(sx + 0.17 * w, 0.06 * w, 0.62), with: rock)
+        ctx.fill(dome(sx, 0.085 * w, 0.52), with: rock)
+        var cable = Path()
+        cable.move(to: CGPoint(x: sx + 0.17 * w, y: 0.62 * h)); cable.addQuadCurve(to: CGPoint(x: sx + 0.01 * w, y: 0.525 * h), control: CGPoint(x: sx + 0.09 * w, y: 0.59 * h))
+        ctx.stroke(cable, with: .color(rgb(0.15, 0.15, 0.18, 0.7)), lineWidth: 1)
+        // the city at the shore
+        for k in 0..<26 {
+            let x = loopX(Double(k) * 0.07, s, 0.12, 1.82, w)
+            let bh = (0.012 + 0.02 * frac(Double(k) * 0.618)) * h
+            ctx.fill(Path(CGRect(x: x, y: 0.735 * h - bh, width: 0.05 * w, height: bh + 4)), with: .color(rgb(0.92, 0.88, 0.82)))
+        }
+        // Copacabana: sand and the wave-pattern promenade
+        sand(&ctx, w: w, h: h, light: rgb(0.98, 0.90, 0.74), dark: rgb(0.90, 0.80, 0.62))
+        var wave = Path()
+        var x = 0.0
+        let off = s * 0.25 * w
+        wave.move(to: CGPoint(x: 0, y: 0.9 * h))
+        while x <= w + 4 { wave.addLine(to: CGPoint(x: x, y: 0.9 * h + 5 * sin((x + off) / 14))); x += 3 }
+        ctx.stroke(wave, with: .color(rgb(0.12, 0.12, 0.14)), lineWidth: 3)
+        for k in 0..<2 {
+            palm(&ctx, x: loopX(0.2 + 0.7 * Double(k), s, 0.25, 1.7, w), y: Place.ground * h + 10, height: 0.13 * h, lean: 0.1, t: t)
+        }
+    }
+
+    private func manila(_ ctx: inout GraphicsContext, w: Double, h: Double, s: Double, t: Double) {
+        // the hills of Bataan across the bay, faint in the haze
+        ridge(&ctx, w: w, h: h, base: 0.70, amp: 0.05, seed: 0.4, shift: s * 0.02,
+              top: rgb(0.48, 0.30, 0.44), bottom: rgb(0.48, 0.30, 0.44), shape: { 1.2 - $0 })
+        water(&ctx, w: w, h: h, top: rgb(0.95, 0.55, 0.30), deep: rgb(0.20, 0.12, 0.25), t: t, glintX: 0.55)
+        // ships at anchor
+        for k in 0..<3 {
+            let x = loopX(0.2 + 0.4 * Double(k), s, 0.04, 1.6, w), y = 0.705 * h
+            ctx.fill(Path(CGRect(x: x, y: y - 4, width: 28, height: 4)), with: .color(rgb(0.15, 0.08, 0.14)))
+            ctx.fill(Path(CGRect(x: x + 18, y: y - 9, width: 6, height: 5)), with: .color(rgb(0.15, 0.08, 0.14)))
+        }
+        // the skyline along Roxas Boulevard
+        for k in 0..<14 {
+            let x = loopX(0.55 + Double(k) * 0.055, s, 0.10, 2.0, w)
+            let bh = (0.03 + 0.07 * frac(Double(k) * 0.618 + 0.3)) * h
+            let bw = (0.03 + 0.02 * frac(Double(k) * 0.37)) * w
+            ctx.fill(Path(CGRect(x: x, y: 0.76 * h - bh, width: bw, height: bh)), with: .color(rgb(0.16, 0.10, 0.22)))
+            for j in 0..<Int(bh / 9) where (j + k) % 3 == 0 {
+                ctx.fill(Path(CGRect(x: x + bw * 0.3, y: 0.76 * h - bh + 4 + Double(j) * 9, width: 3, height: 2)), with: .color(rgb(1, 0.82, 0.5, 0.6)))
+            }
+        }
+        // the Baywalk seawall and its palms, dark against the sunset
+        ctx.fill(Path(CGRect(x: 0, y: Place.ground * h, width: w, height: h * 0.2 + 4)),
+                 with: .linearGradient(Gradient(colors: [rgb(0.22, 0.12, 0.20), rgb(0.10, 0.06, 0.12)]),
+                                       startPoint: CGPoint(x: 0, y: Place.ground * h), endPoint: CGPoint(x: 0, y: h)))
+        for k in 0..<4 {
+            palm(&ctx, x: loopX(0.05 + 0.32 * Double(k), s, 0.25, 1.3, w), y: Place.ground * h + 4, height: 0.14 * h, lean: 0.08, t: t, dark: true)
+        }
+    }
+
+    private func cappadocia(_ ctx: inout GraphicsContext, w: Double, h: Double, s: Double, t: Double) {
+        // other balloons far off, drifting at dawn
+        for k in 0..<9 {
+            let x = loopX(Double(k) * 0.21 + 0.05, s, 0.02, 1.9, w) + 10 * sin(t * 0.1 + Double(k))
+            let y = (0.25 + 0.35 * frac(Double(k) * 0.618)) * h + 6 * sin(t * 0.15 + Double(k) * 2)
+            let r = (0.010 + 0.008 * frac(Double(k) * 0.37)) * min(w, h)
+            let hue = frac(Double(k) * 0.23)
+            ctx.fill(Path(ellipseIn: CGRect(x: x - r, y: y - r, width: r * 2, height: r * 2.2)),
+                     with: .color(Color(hue: hue, saturation: 0.6, brightness: 0.75).opacity(0.85)))
+            ctx.fill(Path(ellipseIn: CGRect(x: x - r * 0.3, y: y + r * 1.4, width: r * 0.6, height: r * 0.4)),
+                     with: .color(rgb(1, 0.75, 0.4, 0.8)))
+        }
+        ridge(&ctx, w: w, h: h, base: 0.71, amp: 0.06, seed: 2.2, shift: s * 0.02,
+              top: rgb(0.30, 0.22, 0.32), bottom: rgb(0.22, 0.16, 0.24))
+        // fairy chimneys
+        for k in 0..<7 {
+            let x = loopX(Double(k) * 0.26 + 0.1, s, 0.10, 1.82, w)
+            let hh = (0.10 + 0.06 * frac(Double(k) * 0.618)) * h
+            chimney(&ctx, x: x, baseY: 0.79 * h, height: hh, width: 0.05 * w, night: true)
+        }
+        ridge(&ctx, w: w, h: h, base: Place.ground + 0.01, amp: 0.03, seed: 4.4, shift: s * 0.25,
+              top: rgb(0.34, 0.26, 0.30), bottom: rgb(0.14, 0.10, 0.14))
+    }
+
+    func chimney(_ ctx: inout GraphicsContext, x: Double, baseY: Double, height hh: Double, width bw: Double, night: Bool) {
+        var p = Path()
+        p.move(to: CGPoint(x: x - bw, y: baseY))
+        p.addCurve(to: CGPoint(x: x - bw * 0.22, y: baseY - hh), control1: CGPoint(x: x - bw * 0.6, y: baseY - hh * 0.3), control2: CGPoint(x: x - bw * 0.3, y: baseY - hh * 0.7))
+        p.addLine(to: CGPoint(x: x + bw * 0.22, y: baseY - hh))
+        p.addCurve(to: CGPoint(x: x + bw, y: baseY), control1: CGPoint(x: x + bw * 0.3, y: baseY - hh * 0.7), control2: CGPoint(x: x + bw * 0.6, y: baseY - hh * 0.3))
+        p.closeSubpath()
+        let light = night ? rgb(0.62, 0.48, 0.50) : rgb(0.86, 0.70, 0.55)
+        let dark = night ? rgb(0.32, 0.24, 0.30) : rgb(0.62, 0.46, 0.36)
+        ctx.fill(p, with: .linearGradient(Gradient(colors: [light, dark]), startPoint: CGPoint(x: x - bw, y: baseY - hh), endPoint: CGPoint(x: x + bw, y: baseY)))
+        ctx.fill(Path(ellipseIn: CGRect(x: x - bw * 0.42, y: baseY - hh - bw * 0.35, width: bw * 0.84, height: bw * 0.5)),
+                 with: .color(night ? rgb(0.26, 0.20, 0.26) : rgb(0.48, 0.36, 0.30)))
+    }
+
+    private func grandCanyon(_ ctx: inout GraphicsContext, w: Double, h: Double, s: Double, t: Double) {
+        // flat-topped mesas, layer after layer, warmer and sharper as they come closer
+        let layers: [(Double, Double, Color, Color, Double)] = [
+            (0.62, 0.03, rgb(0.78, 0.62, 0.62), rgb(0.70, 0.52, 0.52), 0.02),
+            (0.67, 0.05, rgb(0.86, 0.52, 0.38), rgb(0.66, 0.36, 0.28), 0.05),
+            (0.73, 0.06, rgb(0.82, 0.42, 0.26), rgb(0.52, 0.26, 0.18), 0.10),
+        ]
+        for (i, l) in layers.enumerated() {
+            mesa(&ctx, w: w, h: h, base: l.0, amp: l.1, top: l.2, bottom: l.3, shift: s * l.4, seed: Double(i) * 1.9)
+        }
+        // the Colorado far below
+        var river = Path()
+        river.move(to: CGPoint(x: 0, y: 0.765 * h))
+        var x = 0.0
+        while x <= w + 4 { river.addLine(to: CGPoint(x: x, y: 0.765 * h + 6 * sin((x + s * 0.12 * w) / 60))); x += 4 }
+        ctx.stroke(river, with: .color(rgb(0.30, 0.55, 0.45, 0.9)), lineWidth: 3)
+        mesa(&ctx, w: w, h: h, base: Place.ground + 0.01, amp: 0.03, top: rgb(0.66, 0.36, 0.22), bottom: rgb(0.34, 0.18, 0.12), shift: s * 0.25, seed: 7)
+    }
+
+    private func mesa(_ ctx: inout GraphicsContext, w: Double, h: Double, base: Double, amp: Double, top: Color, bottom: Color, shift: Double, seed: Double) {
+        var p = Path()
+        p.move(to: CGPoint(x: 0, y: h + 4))
+        var x = 0.0
+        while x <= w + 4 {
+            let u = x / w + shift
+            // stepped: the wave is quantised into flat tops with steep sides
+            let n = 0.5 + 0.5 * sin(u * 5.3 + seed) * cos(u * 2.1 + seed * 0.7)
+            let step = (n * 4).rounded(.down) / 4
+            p.addLine(to: CGPoint(x: x, y: (base - amp * step * 2) * h))
+            x += 4
+        }
+        p.addLine(to: CGPoint(x: w, y: h + 4))
+        p.closeSubpath()
+        ctx.fill(p, with: .linearGradient(Gradient(colors: [top, bottom]), startPoint: CGPoint(x: 0, y: (base - amp * 2) * h), endPoint: CGPoint(x: 0, y: h)))
+        // strata lines
+        var lines = ctx
+        lines.clip(to: p)
+        for k in 0..<10 {
+            let y = (base - amp * 2 + Double(k) * 0.012) * h
+            lines.fill(Path(CGRect(x: 0, y: y, width: w, height: 1.5)), with: .color(Color.black.opacity(0.08)))
+        }
+    }
+}

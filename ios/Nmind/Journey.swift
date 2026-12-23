@@ -420,7 +420,7 @@ final class Journey: ObservableObject {
             let improved = r.won ? LevelStore.shared.record(r.level.n, stars: r.stars, seconds: r.elapsed, share: r.share) : false
             levelResult = LevelResult(level: r.level, won: r.won, stars: r.stars, improved: improved, seconds: r.elapsed,
                                       share: r.share, bestRun: r.bestRun, progress: r.progress, collected: r.collected,
-                                      returns: r.returns)
+                                      returns: r.returns, pops: r.pops)
             // a level counts toward the streak once it's finished or played for a minute
             if r.won || r.elapsed >= 60 {
                 levelResult?.streak = LevelStore.shared.countPlay()

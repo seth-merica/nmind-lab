@@ -40,6 +40,11 @@ struct Level: Identifiable, Equatable {
     var hidden = false
     /// which world of the void the level opens in
     var world = 0
+    /// Balloon levels: where in the world you fly, how many obstacles come, and whether touching
+    /// one pops the balloon (later levels) or only bumps it (earlier ones)
+    var place: Place? = nil
+    var obstacles = 0
+    var pops = false
 
     var id: Int { n }
     var collectibles: Int { lanterns + gates + orbs }
@@ -47,6 +52,11 @@ struct Level: Identifiable, Equatable {
 
     /// The third star's ask, in words.
     var threeStar: String {
+        let base = threeStarBase
+        return pops ? base + " with no pops" : base
+    }
+
+    private var threeStarBase: String {
         if collectibles > 0 {
             if lanterns > 0 && gates > 0 { return "every lantern and gate" }
             if lanterns > 0 { return "all \(lanterns) lanterns" }
@@ -76,15 +86,20 @@ enum Levels {
               intro: "Stay mellow and the void pulls you into a dive.", world: 3),
 
         Level(n: 5, chapter: 1, name: "Ground Crew", mode: .balloon, minutes: 1.25, fill: 45, hold: 15, share: 0.75,
-              intro: "Your focus heats the burner. Deeper focus lifts the balloon off the ground."),
+              intro: "Over the cliffs of Big Sur. Your focus heats the burner, and deeper focus lifts the balloon off the ground.",
+              place: .bigSur),
         Level(n: 6, chapter: 1, name: "Lift-Off", mode: .balloon, minutes: 1.5, fill: 60, hold: 20, share: 0.75,
-              intro: "Once you're up, deep focus flies it, and the balloon goes where you look."),
+              intro: "St. Petersburg and the Sunshine Skyway. Once you're up, the balloon goes where you look. Steer around the birds; a bump only nudges it.",
+              place: .stPete, obstacles: 4),
         Level(n: 7, chapter: 1, name: "Drift", mode: .balloon, minutes: 2, fill: 80, hold: 25, share: 0.75,
-              intro: "Lanterns float ahead. Look at one to fly to it.", lanterns: 8),
-        Level(n: 8, chapter: 1, name: "Valley Wind", mode: .balloon, minutes: 2.5, fill: 100, hold: 30, share: 0.75,
-              intro: "Fly through the gates. Tension stirs the wind, so stay soft.", gates: 6, wind: true),
-        Level(n: 9, chapter: 1, name: "Sunrise Crossing", mode: .balloon, minutes: 3, fill: 120, hold: 40, share: 0.8,
-              intro: "A long flight toward the sunrise, lanterns along the way.", lanterns: 10),
+              intro: "Koh Samui. Lanterns float ahead; look at one to fly to it, and ease around the kites.", lanterns: 8,
+              place: .kohSamui, obstacles: 5),
+        Level(n: 8, chapter: 1, name: "Sea Breeze", mode: .balloon, minutes: 2.5, fill: 100, hold: 30, share: 0.75,
+              intro: "Rio, past Sugarloaf. Fly through the gates. Tension stirs the wind, so stay soft.", gates: 6, wind: true,
+              place: .rio, obstacles: 6),
+        Level(n: 9, chapter: 1, name: "Golden Hour", mode: .balloon, minutes: 3, fill: 120, hold: 40, share: 0.8,
+              intro: "Sunset over Manila Bay. From here on, touching a kite or a bird pops the balloon, so steer clear.", lanterns: 10,
+              place: .manila, obstacles: 6, pops: true),
 
         Level(n: 10, chapter: 2, name: "Ember", mode: .heart, minutes: 1.5, fill: 0, hold: 20, share: 0.75,
               intro: "Deeper focus grows the heart. Hold it deep until it fills the ring and bursts.", bursts: 1, heartSeconds: 30),
@@ -104,12 +119,14 @@ enum Levels {
         Level(n: 17, chapter: 3, name: "Still Water", mode: .tunnel, minutes: 4, fill: 180, hold: 60, share: 0.85,
               intro: "The ring keeps its progress to itself. Trust the stillness.", hidden: true, world: 6),
         Level(n: 18, chapter: 3, name: "Night Flight", mode: .balloon, minutes: 4, fill: 180, hold: 60, share: 0.8,
-              intro: "A night sky. Lanterns glow brightest when you are calm.", lanterns: 10),
+              intro: "Cappadocia before dawn, among the fairy chimneys. Lanterns glow brightest when you are calm.", lanterns: 10,
+              place: .cappadocia, obstacles: 8, pops: true),
 
         Level(n: 19, chapter: 4, name: "Twin Flame", mode: .heart, minutes: 4.5, fill: 0, hold: 60, share: 0.85,
               intro: "Five hearts, and each burst makes the void brighter.", bursts: 5, heartSeconds: 42),
         Level(n: 20, chapter: 4, name: "Horizon", mode: .balloon, minutes: 5, fill: 240, hold: 75, share: 0.85,
-              intro: "Every balloon skill at once: lanterns, gates and wind.", lanterns: 8, gates: 6, wind: true),
+              intro: "The Grand Canyon, with every balloon skill at once: lanterns, gates, wind and rock spires.", lanterns: 8, gates: 6, wind: true,
+              place: .grandCanyon, obstacles: 10, pops: true),
         Level(n: 21, chapter: 4, name: "Deep Field", mode: .tunnel, minutes: 5, fill: 240, hold: 75, share: 0.85,
               intro: "The longest dive yet, with lights to gather in the deep.", orbs: 8, world: 8),
         Level(n: 22, chapter: 4, name: "Heart of Light", mode: .heart, minutes: 6, fill: 0, hold: 90, share: 0.85,
@@ -258,6 +275,9 @@ final class LevelRun {
     var collected = 0
     var missed = 0
     var bursts = 0
+    /// balloons popped on obstacles, and whether the scene is between balloons (no fill then)
+    var pops = 0
+    var paused = false
     /// set when the level is won; the scene plays the finish, then the session ends
     var wonAt: Double?
     /// the zone right now: 2 green, 1 orange, 0 red
@@ -282,7 +302,7 @@ final class LevelRun {
     var won: Bool { wonAt != nil }
 
     func update(dt: Double, F: Double, reading: Bool, mellow: Bool) {
-        guard reading, !won else { run = 0; return }
+        guard reading, !won, !paused else { run = 0; return }
         elapsed += dt
         zone = LevelRun.zone(F: F, mellow: mellow)
         // a level running well past its expected length gets gently easier
@@ -326,7 +346,7 @@ final class LevelRun {
         guard won else { return 0 }
         var s = 1
         if bestRun >= level.hold { s += 1 }
-        let third = level.collectibles > 0 ? collected >= level.collectibles : share >= level.share
+        let third = (level.collectibles > 0 ? collected >= level.collectibles : share >= level.share) && (!level.pops || pops == 0)
         if third { s += 1 }
         return s
     }
@@ -344,5 +364,6 @@ struct LevelResult {
     let progress: Double
     let collected: Int
     let returns: Int
+    var pops = 0
     var streak: StreakNews? = nil
 }

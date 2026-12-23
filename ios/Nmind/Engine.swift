@@ -70,8 +70,9 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate {
 
     /// How the centre behaves, set by the level being played.
     struct Guide: Equatable {
-        /// the centre stays at home (the balloon on the ground)
+        /// the centre stays at a set point (the balloon on the ground, rising as it fills)
         var holdHome = false
+        var holdX = 0.5, holdY = Engine.homeY
         /// the eyes take the centre quickly and keep it while you're in view, focused or not
         /// (flying the balloon, gathering lights in the tunnel)
         var eyesLead = false
@@ -406,8 +407,8 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate {
         let wanderWant = mode == .reading && !learning && !gd.holdHome ? gd.wander : 0.0
         wanderAmp += (wanderWant - wanderAmp) * min(1, dt / (gd.holdHome ? 1.5 : 6))
         let w = wanderPhase * 2 * Double.pi
-        let wx = 0.5 + min(1.7, wanderAmp) * (0.22 * sin(w / 27) + 0.06 * sin(w / 71 + 2.1))
-        let wy = Engine.homeY + min(1.7, wanderAmp) * (0.09 * sin(w / 37 + 1.3) + 0.02 * sin(w / 53))
+        let wx = (gd.holdHome ? gd.holdX : 0.5) + min(1.7, wanderAmp) * (0.22 * sin(w / 27) + 0.06 * sin(w / 71 + 2.1))
+        let wy = (gd.holdHome ? gd.holdY : Engine.homeY) + min(1.7, wanderAmp) * (0.09 * sin(w / 37 + 1.3) + 0.02 * sin(w / 53))
         let gm = gazeMap
 
         // steering: unlock after the map has learned and focus has held; hand back when focus drops
