@@ -140,11 +140,10 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate {
     // One-time calibration (see GazeCal). `cal` is the saved one; `calRun` is a calibration in progress.
     private var cal: GazeCal?
     private struct CalRun {
-        var i = 0, time = 0.0, tries = 1
-        var hx: [Double] = [], hy: [Double] = [], lid: [Double] = [], dist: [Double] = []
-        var bx: [Double] = [], by: [Double] = [], blid: [Double] = [], bdist: [Double] = []
-        var rows: [CalibPlan.Row] = []
-        var lastPub = 0.0, retries = 0
+        /// face-clock time of the first frame, so the readings line up with the dot on screen
+        var start = -1.0, time = 0.0, tries = 1
+        var samples: [CalibPlan.Sample] = []
+        var lastPub = 0.0
         var note = "", noteUntil = 0.0
     }
     private var calRun: CalRun?
@@ -158,7 +157,7 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate {
     }
 
     /// True once the eyes have been calibrated on this phone.
-    static var isCalibrated: Bool { GazeCal.load() != nil }
+    static var isCalibrated: Bool { GazeCal.load() != nil || CalibFlag.tried }
 
     /// Starts a session. The first session on a phone, or `calibrate: true`, opens with the eye
     /// calibration; after that the saved one is used straight away.
@@ -171,7 +170,8 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate {
         cfg.isLightEstimationEnabled = true
         cfg.maximumNumberOfTrackedFaces = min(2, ARFaceTrackingConfiguration.supportedNumberOfTrackedFaces)
         let saved = GazeCal.load()
-        let doCal = calibrate || saved == nil
+        // once per person: a saved calibration, or one that was tried and couldn't fit, is never asked for again
+        let doCal = calibrate || (saved == nil && !CalibFlag.tried)
         calibDot = CalibDot()
         calibResult = ""
         calibrating = doCal
@@ -212,6 +212,7 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate {
         queue.async {
             guard self.calRun != nil else { return }
             self.calRun = nil
+            CalibFlag.tried = true
             self.beginSession(self.lastT)
             let note = self.cal == nil ? "Skipped. It will learn your eyes as you go." : "Skipped. Using your saved calibration."
             DispatchQueue.main.async { self.calibResult = note; self.calibrating = false }
@@ -638,105 +639,66 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate {
 
     // MARK: calibration
 
-    /// One frame of the calibration. Each dot moves on as soon as the eyes have landed and the last
-    /// fifth of a second of readings agree, so steady eyes finish in about five seconds; a dot that
-    /// never settles moves on at its time limit with what it has. The last step reads the lids: wide
-    /// eyes for its first half, a squint for its second, all while looking at the middle.
+    /// One frame of the calibration: keep every reading with its time, and when the glide is over,
+    /// fit and save. See CalibPlan for how the glide and the fit work.
     private func calibrationFrame(t: Double, dt: Double, hit: SIMD2<Double>?, lid: Double, dist: Double) {
         guard var r = calRun else { return }
-        let st = CalibPlan.steps[r.i]
-        r.time += dt
-        let med = CalibPlan.median
-        let home = st.x == 0.5 && st.y == Engine.homeY
-        func row(_ hx: [Double], _ hy: [Double], _ lids: [Double], _ ds: [Double]) -> CalibPlan.Row {
-            CalibPlan.Row(ox: (st.x - 0.5) * screenM.w, oy: (st.y - Engine.homeY) * screenM.h,
-                          hx: med(hx), hy: med(hy), lid: med(lids), dist: med(ds), center: home, relaxed: home && !st.lid)
+        if r.start < 0 {
+            r.start = t
+            DispatchQueue.main.async { if self.calibrating { self.calibDot = CalibDot(start: Date()) } }
         }
-        if st.lid {
-            // two halves; the first 0.4 s of each half lets the lids change shape
-            let half = CalibPlan.lidHalf
-            let phase = r.time - st.settle
-            if let h = hit, phase > 0.4 && phase < half || phase > half + 0.4 && phase < 2 * half {
-                if phase < half { r.hx.append(h.x); r.hy.append(h.y); r.lid.append(lid); r.dist.append(dist) }
-                else { r.bx.append(h.x); r.by.append(h.y); r.blid.append(lid); r.bdist.append(dist) }
-            }
-            if r.time >= st.most {
-                if r.hx.count >= 6 { r.rows.append(row(r.hx, r.hy, r.lid, r.dist)) }
-                if r.bx.count >= 6 { r.rows.append(row(r.bx, r.by, r.blid, r.bdist)) }
-                r.i += 1; r.time = 0
-                r.hx = []; r.hy = []; r.lid = []; r.dist = []; r.bx = []; r.by = []; r.blid = []; r.bdist = []
-            }
-        } else {
-            if r.time > st.settle, let h = hit {
-                r.hx.append(h.x); r.hy.append(h.y); r.lid.append(lid); r.dist.append(dist)
-            }
-            let n = CalibPlan.steady
-            var done = false
-            if r.hx.count >= n {
-                let xs = r.hx.suffix(n), ys = r.hy.suffix(n)
-                if (xs.max()! - xs.min()!) < CalibPlan.spread && (ys.max()! - ys.min()!) < CalibPlan.spread {
-                    r.rows.append(row(Array(xs), Array(ys), Array(r.lid.suffix(n)), Array(r.dist.suffix(n))))
-                    done = true
-                }
-            }
-            if !done && r.time >= st.most {
-                if r.hx.count >= 6 {
-                    // never quite still: use the last half second of readings
-                    let k = min(r.hx.count, 30)
-                    r.rows.append(row(Array(r.hx.suffix(k)), Array(r.hy.suffix(k)), Array(r.lid.suffix(k)), Array(r.dist.suffix(k))))
-                    done = true
-                } else if r.retries < 2 {
-                    // too many blinks or lost frames: stay on this dot a little longer
-                    r.time = st.settle; r.retries += 1
-                    r.note = "Keep your eyes open on the dot"; r.noteUntil = t + 2
-                } else {
-                    done = true
-                }
-            }
-            if done { r.i += 1; r.time = 0; r.retries = 0; r.hx = []; r.hy = []; r.lid = []; r.dist = [] }
-        }
-        if r.i >= CalibPlan.steps.count {
-            if let fitted = CalibPlan.fit(r.rows) {
+        r.time = t - r.start
+        if let h = hit { r.samples.append(CalibPlan.Sample(t: r.time, hx: h.x, hy: h.y, lid: lid, dist: dist)) }
+        if r.time >= CalibPlan.total {
+            if let fitted = CalibPlan.fit(r.samples, screen: screenM) {
                 cal = fitted
                 fitted.save()
+                CalibFlag.tried = true
                 calRun = nil
                 beginSession(t)
                 DispatchQueue.main.async {
-                    self.calibResult = "Eyes calibrated and saved, so you won't need to do this again"
+                    self.calibResult = "Eyes calibrated and saved for good, so you won't be asked again"
                     self.calibrating = false
                 }
                 return
             }
-            if r.tries < 2 {
+            if r.tries < 2 && r.samples.count < 200 {
+                // the face was out of view for much of it: once more
                 r = CalRun(); r.tries = 2
-                r.note = "Once more: keep your head still and move only your eyes."
+                r.note = "Once more: keep your face in view and follow the dot with your eyes."
                 r.noteUntil = t + 4
-            } else {
-                calRun = nil
-                beginSession(t)
-                let msg = cal == nil
-                    ? "Calibration didn't settle, so it will learn your eyes as you go. You can redo it from the start screen."
-                    : "Calibration didn't settle, so your saved one is still in use"
-                DispatchQueue.main.async { self.calibResult = msg; self.calibrating = false }
+                calRun = r
+                let n = r.note
+                DispatchQueue.main.async { if self.calibrating { self.calibDot = CalibDot(start: nil, note: n) } }
                 return
             }
+            calRun = nil
+            CalibFlag.tried = true
+            beginSession(t)
+            let msg = cal == nil
+                ? "It will learn your eyes as you play. You can redo the calibration from the start screen."
+                : "That one didn't fit, so your saved calibration is still in use"
+            DispatchQueue.main.async { self.calibResult = msg; self.calibrating = false }
+            return
         }
         calRun = r
         publishCalib(t)
     }
 
     private func publishCalib(_ t: Double, note: String = "") {
-        guard let r = calRun, t - r.lastPub > 0.05 else { return }
+        guard let r = calRun, t - r.lastPub > 0.25 else { return }
         calRun?.lastPub = t
-        let i = min(r.i, CalibPlan.steps.count - 1)
-        let st = CalibPlan.steps[i]
-        // the ring around the dot shows the whole calibration's progress
-        let fill = min(1, (Double(i) + min(1, r.time / st.most)) / Double(CalibPlan.steps.count))
-        var text = st.text
-        if st.lid && r.time - st.settle > CalibPlan.lidHalf { text = "Now squint a little" }
+        let text = r.time < CalibPlan.settle ? "Look at the dot"
+            : r.time < CalibPlan.settle + CalibPlan.glide + 0.1 ? "Follow the dot with your eyes. Keep your head still."
+            : "Keep looking at the dot and squint a little"
         let shown = !note.isEmpty ? note : (t < r.noteUntil ? r.note : "")
-        let d = CalibDot(x: st.x, y: st.y, text: text, note: shown, step: i, total: CalibPlan.steps.count, fill: fill)
-        DispatchQueue.main.async { if self.calibrating { self.calibDot = d } }
+        DispatchQueue.main.async {
+            guard self.calibrating else { return }
+            if self.calibDot.text != text || self.calibDot.note != shown {
+                self.calibDot.text = text
+                self.calibDot.note = shown
+            }
+        }
     }
 
     // MARK: helpers

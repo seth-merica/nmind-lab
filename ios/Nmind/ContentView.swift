@@ -4,7 +4,7 @@ import SwiftUI
 /// Shown on screen so you can tell which build is on the phone. Kept here, not in the Xcode
 /// project file, so updates never touch the file that holds your signing settings.
 enum AppInfo {
-    static let version = "0.31"
+    static let version = "0.32"
 }
 
 enum Palette {
@@ -23,6 +23,7 @@ enum Palette {
 final class DrawState {
     let field = VoidField()
     let play = PlayScene()
+    static let renderScale: CGFloat = 0.75
     /// the way of playing on screen now, set each frame
     var mode: PlayMode = .tunnel
     private var last: Date?
@@ -81,9 +82,18 @@ struct ContentView: View {
                     let _ = (drawState.mode = journey.run?.level.mode ?? .tunnel)
                     let u = drawState.frame(date: tl.date, engine: engine, fade: journey.fade, reduce: reduce)
                     ZStack {
+                        // the kaleidoscope is soft light, so it's drawn at three quarters of the
+                        // screen's resolution and scaled up: about half the work per frame, which keeps
+                        // the motion smooth while the centre moves
+                        let k = DrawState.renderScale
+                        let small = CGSize(width: geo.size.width * k, height: geo.size.height * k)
                         Rectangle()
                             .fill(Palette.bg)
-                            .colorEffect(u.shader(size: geo.size))
+                            .frame(width: small.width, height: small.height)
+                            .colorEffect(u.shader(size: small))
+                            .drawingGroup()
+                            .scaleEffect(1 / k, anchor: .topLeading)
+                            .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
                         Canvas { ctx, size in
                             let run = journey.run
                             let pm = run?.level.mode ?? .tunnel
@@ -110,7 +120,8 @@ struct ContentView: View {
                     .transition(.opacity)
             } else if engine.running {
                 RunningOverlay(engine: engine, panel: engine.panel, best: journey.record.deepest, clock: journey.clockText,
-                               showPanel: $showPanel, soundOn: $soundOn)
+                               showPanel: $showPanel, soundOn: $soundOn,
+                               devFinish: devFinishAction)
                 // every message sits in this band: below the centre target, above the stats
                 GeometryReader { g in
                     MessageBand(banner: journey.banner, panel: engine.panel, toast: toast)
@@ -154,6 +165,12 @@ struct ContentView: View {
         }
     }
 
+    /// Developer mode's Finish button, while a level is on.
+    private var devFinishAction: (() -> Void)? {
+        guard LevelStore.shared.devMode, let r = journey.run else { return nil }
+        return { r.finishNow() }
+    }
+
     private func flash(_ text: String, for seconds: Double = 1.6) {
         withAnimation(.easeInOut(duration: 0.3)) { toast = text }
         DispatchQueue.main.asyncAfter(deadline: .now() + seconds) {
@@ -174,20 +191,9 @@ struct CalibrationOverlay: View {
         GeometryReader { g in
             ZStack {
                 Palette.bg.opacity(0.92)
-                ZStack {
-                    Circle().stroke(Palette.foam.opacity(0.18), lineWidth: 2)
-                    Circle().trim(from: 0, to: d.fill)
-                        .stroke(Palette.teal, style: StrokeStyle(lineWidth: 3, lineCap: .round))
-                        .rotationEffect(.degrees(-90))
-                        .animation(.linear(duration: 0.06), value: d.fill)
-                    Circle().fill(Palette.foam).frame(width: 10, height: 10)
-                }
-                .frame(width: 36, height: 36)
-                .position(x: g.size.width * d.x, y: g.size.height * d.y)
-                .animation(.easeInOut(duration: 0.22), value: d.step)
 
                 VStack(spacing: 8) {
-                    Text("EYE CALIBRATION · \(min(d.step + 1, d.total)) OF \(d.total)")
+                    Text("EYE CALIBRATION · ABOUT 7 SECONDS")
                         .font(.caption2.weight(.semibold)).tracking(1.2)
                         .foregroundStyle(Palette.teal)
                     Text(d.text)
@@ -200,11 +206,27 @@ struct CalibrationOverlay: View {
                             .multilineTextAlignment(.center)
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                    Text("A few seconds, once only. It's saved on this phone.")
+                    Text("Once only. It's saved on this phone for good.")
                         .font(.caption).foregroundStyle(Palette.mist)
                 }
                 .frame(width: g.size.width - 64)
-                .position(x: g.size.width / 2, y: g.size.height * 0.6)
+                .position(x: g.size.width / 2, y: g.size.height * 0.62)
+
+                // the dot glides by the clock at the screen's frame rate; its ring shows how far along it is
+                TimelineView(.animation) { tl in
+                    let el = d.start.map { tl.date.timeIntervalSince($0) } ?? 0
+                    let p = CalibPlan.dot(el)
+                    let fill = min(1, el / CalibPlan.total)
+                    ZStack {
+                        Circle().stroke(Palette.foam.opacity(0.18), lineWidth: 2)
+                        Circle().trim(from: 0, to: fill)
+                            .stroke(Palette.teal, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                            .rotationEffect(.degrees(-90))
+                        Circle().fill(Palette.foam).frame(width: 10, height: 10)
+                    }
+                    .frame(width: 36, height: 36)
+                    .position(x: g.size.width * p.x, y: g.size.height * p.y)
+                }
 
                 Button(action: { engine.skipCalibration() }) {
                     Text("Skip")
@@ -323,6 +345,8 @@ struct RunningOverlay: View {
     let clock: String
     @Binding var showPanel: Bool
     @Binding var soundOn: Bool
+    /// developer mode: finish the level now
+    var devFinish: (() -> Void)? = nil
 
     var body: some View {
         VStack(spacing: 10) {
@@ -344,6 +368,7 @@ struct RunningOverlay: View {
                         .overlay(Capsule().stroke(Palette.current, lineWidth: 1))
                 }
                 .accessibilityLabel(soundOn ? "Sound on" : "Sound off")
+                if let f = devFinish { pill("Finish", f) }
                 pill(showPanel ? "Hide view" : "Camera view") { showPanel.toggle() }
                 pill("Stop") { engine.stop() }
             }

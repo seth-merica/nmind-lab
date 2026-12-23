@@ -165,9 +165,9 @@ final class PlayScene {
         t += dt
         guard running else { return }
         let live = engine.live
-        let kT = 1 - exp(-dt / (live.steering ? 0.02 : 0.08))
-        cx += (live.tx - cx) * kT
-        cy += (live.ty - cy) * kT
+        // the same smoothed point the kaleidoscope is centred on, so the ring and the light move as one
+        cx = field.center.x
+        cy = field.center.y
         let reading = live.mode == .reading
         let F = live.F
         if reading { readingTime += dt }

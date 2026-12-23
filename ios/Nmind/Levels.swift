@@ -168,6 +168,12 @@ final class LevelStore: ObservableObject {
     private static let key = "nmind.levels.v1"
     private static let streakKey = "nmind.streak.v1"
     @Published private(set) var streak = PlayStreak()
+    private static let devKey = "nmind.dev.v1"
+    /// Developer mode, for testing: every level open, and a Finish button while you play.
+    /// Stars and the streak still count as normal.
+    @Published var devMode: Bool {
+        didSet { UserDefaults.standard.set(devMode, forKey: LevelStore.devKey) }
+    }
 
     struct Best: Codable { var stars = 0; var seconds = 0.0; var share = 0.0 }
     @Published private(set) var best: [Int: Best] = [:]
@@ -183,6 +189,7 @@ final class LevelStore: ObservableObject {
            let st = try? JSONDecoder().decode(PlayStreak.self, from: d) {
             streak = st
         }
+        devMode = UserDefaults.standard.bool(forKey: LevelStore.devKey)
         selected = 1
         selected = nextUp
     }
@@ -220,7 +227,7 @@ final class LevelStore: ObservableObject {
 
     func stars(_ n: Int) -> Int { best[n]?.stars ?? 0 }
     var totalStars: Int { best.values.reduce(0) { $0 + $1.stars } }
-    func unlocked(_ n: Int) -> Bool { n == 1 || stars(n - 1) > 0 }
+    func unlocked(_ n: Int) -> Bool { devMode || n == 1 || stars(n - 1) > 0 }
     /// the first level not yet finished, or the last one
     var nextUp: Int { Levels.all.first { stars($0.n) == 0 }?.n ?? Levels.all.count }
 
@@ -299,6 +306,12 @@ final class LevelRun {
         }
         // orange keeps a green stretch going but doesn't add to it
         wasGreen = zone == 2 ? true : (zone == 0 ? false : wasGreen)
+    }
+
+    /// Developer mode: fill the ring (or burst the hearts) now.
+    func finishNow() {
+        filled = max(filled, level.fill)
+        bursts = max(bursts, level.bursts)
     }
 
     /// The level's goal is met.

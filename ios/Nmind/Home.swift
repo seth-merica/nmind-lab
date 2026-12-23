@@ -55,8 +55,18 @@ struct HomeView: View {
 
             freeFlow
 
+            VStack(alignment: .leading, spacing: 4) {
+                Toggle(isOn: $store.devMode) {
+                    Text("Developer mode").font(.footnote.weight(.semibold)).foregroundStyle(Palette.foam)
+                }
+                .tint(Palette.amber)
+                Text(store.devMode ? "Every level is open, and a Finish button ends a level as won. Stars and the streak still count."
+                                   : "For testing: opens every level.")
+                    .font(.caption).foregroundStyle(Palette.mist)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             Button(action: { engine.start(calibrate: true) }) {
-                Text(Engine.isCalibrated ? "Recalibrate eyes" : "Your first level starts with a few seconds of eye calibration, once")
+                Text(Engine.isCalibrated ? "Recalibrate eyes" : "Your first level starts with about seven seconds of eye calibration, once")
                     .font(.footnote)
                     .foregroundStyle(Engine.isCalibrated ? Palette.teal : Palette.mist)
                     .frame(maxWidth: .infinity)

@@ -31,6 +31,9 @@ final class VoidField {
     private var foldsNow = 7.0, foldsWant = 7.0, swap = 1.0
     private var hueNow = 0.0, seedNow = 1.0
     private var started = false
+    private var vx = 0.0, vy = 0.0
+    /// the centre target as drawn this frame (fractions of the screen)
+    var center: (x: Double, y: Double) { (u.tx, u.ty) }
     private var bloomAt = -100.0, rewardUntil = -100.0, rewardMix = 0.0
 
     /// A slow swell of light when you cross into a new world: rises over half a second, fades over two.
@@ -129,10 +132,21 @@ final class VoidField {
         u.heartCalm = max(heartCalm, 0.8 * bloomEnv)
         // the far end eases to the target at the frame rate (the face reads arrive at 60 a second);
         // the tunnel's body trails it by about a quarter of a second
+        // The far end follows the target on a critically damped spring: it speeds up and slows down
+        // smoothly instead of jumping a little each frame, so a look across the screen glides
+        // there without stutter and without overshoot. The ring and everything drawn on the
+        // target read this same point, so they move as one.
         let wantX = running ? live.tx : 0.5, wantY = running ? live.ty : Engine.homeY
-        let kT = 1 - exp(-dt / (running && live.steering ? 0.02 : 0.08))
-        u.tx += (wantX - u.tx) * kT
-        u.ty += (wantY - u.ty) * kT
+        let w = running && live.steering ? 17.0 : 10.0
+        var left = dt
+        while left > 1e-6 {
+            let h = min(left, 1.0 / 240)
+            vx += (w * w * (wantX - u.tx) - 2 * w * vx) * h
+            vy += (w * w * (wantY - u.ty) - 2 * w * vy) * h
+            u.tx += vx * h
+            u.ty += vy * h
+            left -= h
+        }
         let kL = 1 - exp(-dt / 0.25)
         u.lx += (u.tx - u.lx) * kL
         u.ly += (u.ty - u.ly) * kL
