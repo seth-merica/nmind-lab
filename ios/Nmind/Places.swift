@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 // The balloon's world: each balloon level flies over a real place, drawn in layers of light and
 // colour so it reads as that place. The ground stays where it is; only the balloon moves with
@@ -49,6 +50,11 @@ enum Place: String, CaseIterable {
     /// The whole scene behind the balloon. `scroll` grows as you fly forward.
     func draw(_ ctx: inout GraphicsContext, size: CGSize, scroll: Double, t: Double) {
         let w = Double(size.width), h = Double(size.height)
+        // painted layers, where the art has been added to the app, in place of the drawn ones
+        if self == .bigSur, PlaceArt.has("bigsur_sky") {
+            paintedBigSur(&ctx, w: w, h: h, s: scroll, t: t)
+            return
+        }
         sky(&ctx, w: w, h: h, t: t, scroll: scroll)
         switch self {
         case .bigSur: bigSur(&ctx, w: w, h: h, s: scroll, t: t)
@@ -266,6 +272,33 @@ enum Place: String, CaseIterable {
             var l = Path()
             l.move(to: CGPoint(x: cx - len, y: y)); l.addLine(to: CGPoint(x: cx + len, y: y))
             ctx.stroke(l, with: .color(Color.white.opacity(a)), lineWidth: 1 + fy)
+        }
+    }
+
+    /// Big Sur from painted layers: the sky fills the screen; the far coast, the bridge headland
+    /// and the near clifftop are see-through strips laid over it, each sliding at its own pace.
+    /// The far and near strips repeat, every other copy mirrored so the seams match; the bridge
+    /// passes once.
+    private func paintedBigSur(_ ctx: inout GraphicsContext, w: Double, h: Double, s: Double, t: Double) {
+        if let sky = PlaceArt.image("bigsur_sky") {
+            PlaceArt.fill(&ctx, sky, in: CGRect(x: 0, y: 0, width: w, height: h))
+        }
+        for i in 0..<4 {
+            let seed = Double(i)
+            let x = (pmod(frac(seed * 0.381966 + 0.2) * 1.8 - s * 0.05 - t * 0.004, 1.8) - 0.3) * w
+            let y = (0.08 + 0.30 * frac(seed * 0.5698 + 0.13)) * h
+            cloud(&ctx, x: x, y: y, s: (0.7 + 0.6 * frac(seed * 0.91)) * min(w, h) / 420, alpha: 0.35)
+        }
+        if let far = PlaceArt.image("bigsur_far") {
+            PlaceArt.strip(&ctx, far, bottom: 0.76 * h, height: 0.26 * h, offset: s * 0.03 * w, w: w)
+        }
+        if let mid = PlaceArt.image("bigsur_bridge") {
+            let hh = 0.32 * h, ww = hh * Double(mid.size.width / max(1, mid.size.height))
+            let x = 0.5 * w - ww * 0.55 - s * 0.10 * w
+            if x + ww > 0 { ctx.draw(Image(uiImage: mid), in: CGRect(x: x, y: 0.85 * h - hh, width: ww, height: hh)) }
+        }
+        if let near = PlaceArt.image("bigsur_near") {
+            PlaceArt.strip(&ctx, near, bottom: 1.01 * h, height: 0.30 * h, offset: s * 0.25 * w, w: w)
         }
     }
 
@@ -612,6 +645,58 @@ enum Place: String, CaseIterable {
         for k in 0..<10 {
             let y = (base - amp * 2 + Double(k) * 0.012) * h
             lines.fill(Path(CGRect(x: 0, y: y, width: w, height: 1.5)), with: .color(Color.black.opacity(0.08)))
+        }
+    }
+}
+
+
+/// Painted art for the places, when it has been added to the app as PNG files. Loaded once.
+enum PlaceArt {
+    private static var cache: [String: UIImage] = [:]
+    private static var missing: Set<String> = []
+
+    static func image(_ name: String) -> UIImage? {
+        if let i = cache[name] { return i }
+        if missing.contains(name) { return nil }
+        if let url = Bundle.main.url(forResource: name, withExtension: "png"), let i = UIImage(contentsOfFile: url.path) {
+            cache[name] = i
+            return i
+        }
+        missing.insert(name)
+        return nil
+    }
+
+    static func has(_ name: String) -> Bool { image(name) != nil }
+
+    /// Draws an image to cover a rectangle, keeping its shape.
+    static func fill(_ ctx: inout GraphicsContext, _ img: UIImage, in r: CGRect) {
+        let ia = img.size.width / max(1, img.size.height), ra = r.width / max(1, r.height)
+        var d = r
+        if ia > ra { d.size.width = r.height * ia; d.origin.x = r.midX - d.width / 2 }
+        else { d.size.height = r.width / ia; d.origin.y = r.midY - d.height / 2 }
+        ctx.draw(Image(uiImage: img), in: d)
+    }
+
+    /// A strip that slides left as you fly and repeats, every other copy mirrored.
+    static func strip(_ ctx: inout GraphicsContext, _ img: UIImage, bottom: Double, height: Double, offset: Double, w: Double) {
+        let tw = height * Double(img.size.width / max(1, img.size.height))
+        guard tw > 1 else { return }
+        let start = -offset.truncatingRemainder(dividingBy: 2 * tw)
+        var x = start - 2 * tw
+        var k = 0
+        let im = Image(uiImage: img)
+        while x < w {
+            if x + tw > 0 {
+                if k % 2 == 0 {
+                    ctx.draw(im, in: CGRect(x: x, y: bottom - height, width: tw, height: height))
+                } else {
+                    var g = ctx
+                    g.translateBy(x: x + tw, y: 0)
+                    g.scaleBy(x: -1, y: 1)
+                    g.draw(im, in: CGRect(x: 0, y: bottom - height, width: tw, height: height))
+                }
+            }
+            x += tw; k += 1
         }
     }
 }

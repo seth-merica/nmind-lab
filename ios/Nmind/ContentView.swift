@@ -4,7 +4,7 @@ import SwiftUI
 /// Shown on screen so you can tell which build is on the phone. Kept here, not in the Xcode
 /// project file, so updates never touch the file that holds your signing settings.
 enum AppInfo {
-    static let version = "0.34"
+    static let version = "0.35"
 }
 
 enum Palette {
@@ -28,6 +28,25 @@ final class DrawState {
     var mode: PlayMode = .tunnel
     private var last: Date?
     private var alpha = 0.85, sat = 0.8
+
+    // The message band sits below the target, or above it when the target is down there, so it
+    // never covers what you look at. It only moves once the target comes near, and stays put for
+    // a few seconds after a move so it doesn't chase the target around.
+    static let bandLow = 0.665, bandHigh = 0.33
+    private(set) var bandY = DrawState.bandLow
+    private var bandMoved = Date.distantPast
+    func band(running: Bool) -> (y: Double, dim: Bool) {
+        guard running else { bandY = DrawState.bandLow; bandMoved = .distantPast; return (bandY, false) }
+        let ty = play.targetY, near = 0.075 + play.reach
+        let clash = abs(ty - bandY) < near
+        if clash && Date().timeIntervalSince(bandMoved) > 2.5 {
+            let other = bandY == DrawState.bandLow ? DrawState.bandHigh : DrawState.bandLow
+            if abs(ty - other) >= near || abs(ty - other) > abs(ty - bandY) {
+                bandY = other; bandMoved = Date()
+            }
+        }
+        return (bandY, abs(ty - bandY) < near)
+    }
 
     /// Advances one frame and returns the shader inputs for it.
     func frame(date: Date, engine: Engine, fade: Double, reduce: Bool) -> VoidUniforms {
@@ -115,6 +134,13 @@ struct ContentView: View {
                 }
             }
 
+            // the 3D layer (Ember's heart, the Big Sur balloon) over the 2D scene
+            if engine.running && !engine.calibrating, let lv = journey.run?.level, lv.game == .ember || lv.place == .bigSur {
+                Scene3DView()
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
+            }
+
             if engine.running && engine.calibrating {
                 CalibrationOverlay(engine: engine)
                     .transition(.opacity)
@@ -124,9 +150,15 @@ struct ContentView: View {
                                devFinish: devFinishAction)
                 // every message sits in this band: below the centre target, above the stats
                 GeometryReader { g in
-                    MessageBand(banner: journey.banner, panel: engine.panel, toast: toast)
-                        .frame(width: g.size.width - 32)
-                        .position(x: g.size.width / 2, y: g.size.height * 0.665)
+                    TimelineView(.periodic(from: .now, by: 0.2)) { _ in
+                        let b = drawState.band(running: engine.running)
+                        MessageBand(banner: journey.banner, panel: engine.panel, toast: toast)
+                            .frame(width: g.size.width - 32)
+                            .opacity(b.dim ? 0.45 : 1)
+                            .position(x: g.size.width / 2, y: g.size.height * b.y)
+                            .animation(.easeInOut(duration: 0.6), value: b.y)
+                            .animation(.easeInOut(duration: 0.4), value: b.dim)
+                    }
                 }
                 .allowsHitTesting(false)
             } else if let res = journey.levelResult {
@@ -419,8 +451,7 @@ struct RunningOverlay: View {
         Button(action: action) {
             Text(title).font(.footnote.weight(.medium)).foregroundStyle(Palette.foam)
                 .padding(.horizontal, 12).padding(.vertical, 7)
-                .background(Capsule().fill(Palette.glass))
-                .overlay(Capsule().stroke(Palette.current, lineWidth: 1))
+                .glassCard(15)
         }
     }
 
@@ -433,7 +464,7 @@ struct RunningOverlay: View {
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 8)
-        .background(RoundedRectangle(cornerRadius: 12).fill(Palette.glass))
+        .glassCard(12)
     }
 }
 
@@ -457,6 +488,31 @@ extension Panel {
         }
     }
 
+}
+
+/// See-through frosted glass: the void shows through, softly blurred, with a fine light edge.
+struct GlassCard: ViewModifier {
+    let radius: CGFloat
+    var edge: Color? = nil
+    func body(content: Content) -> some View {
+        content
+            .background(
+                ZStack {
+                    RoundedRectangle(cornerRadius: radius).fill(.ultraThinMaterial).opacity(0.85)
+                    RoundedRectangle(cornerRadius: radius)
+                        .fill(LinearGradient(colors: [Color.white.opacity(0.10), Color.white.opacity(0.02)],
+                                             startPoint: .topLeading, endPoint: .bottomTrailing))
+                }
+                .environment(\.colorScheme, .dark))
+            .overlay(RoundedRectangle(cornerRadius: radius)
+                .stroke(edge.map { AnyShapeStyle($0) } ?? AnyShapeStyle(LinearGradient(colors: [Color.white.opacity(0.35), Color.white.opacity(0.06)],
+                                                                                        startPoint: .topLeading, endPoint: .bottomTrailing)),
+                        lineWidth: 1))
+    }
+}
+
+extension View {
+    func glassCard(_ radius: CGFloat, edge: Color? = nil) -> some View { modifier(GlassCard(radius: radius, edge: edge)) }
 }
 
 /// One message at a time, in the band below the centre target: a reward or challenge first,
@@ -501,9 +557,7 @@ struct MessageBand: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
-        .background(RoundedRectangle(cornerRadius: 16).fill(Palette.glass))
-        .overlay(RoundedRectangle(cornerRadius: 16)
-            .stroke(banner?.tone == .reward ? Palette.amber.opacity(0.6) : Palette.current, lineWidth: 1))
+        .glassCard(16, edge: banner?.tone == .reward ? Palette.amber.opacity(0.6) : nil)
         .animation(.easeInOut(duration: 0.35), value: banner)
     }
 }

@@ -88,6 +88,9 @@ enum FocusColor {
 /// Everything drawn over the void during a session: the centre ring and its level meter, the
 /// balloon's sky and flight, the heart, lanterns, gates and lights, and the short caption.
 final class PlayScene {
+    /// where the thing you look at is drawn right now, and how far it reaches up and down from
+    /// there, as fractions of the screen's height, so text can keep clear of it
+    private(set) var targetY = Engine.homeY, reach = 0.06
     private var last = 0.0
     private var wasRunning = false
     private(set) var t = 0.0
@@ -262,8 +265,21 @@ final class PlayScene {
 
     /// What sits in front: the thing you look at, its ring, and a short caption.
     func drawFront(_ ctx: inout GraphicsContext, size: CGSize, engine: Engine, mode: PlayMode, run: LevelRun?) {
-        guard engine.running && !engine.calibrating else { return }
+        guard engine.running && !engine.calibrating else { Scene3D.shared.off(); return }
+        // the 3D layer shows only what this frame hands it
+        if mode != .heart { Scene3D.shared.setHeart(Heart3DState()) }
+        if mode != .balloon { Scene3D.shared.setBalloon(Balloon3DState()) }
         let live = engine.live
+        let h = max(1, Double(size.height)), m = Double(min(size.width, size.height))
+        switch mode {
+        case .balloon:
+            let R = m * 0.11
+            targetY = (by + 0.42 * R) / h; reach = 1.5 * R / h
+        case .heart:
+            targetY = cy; reach = (heartGame == .gather ? 0.17 : 0.27) * m / h
+        case .tunnel:
+            targetY = cy; reach = ([.rise, .climb, .call].contains(run?.level.game ?? .plain) ? 0.065 : 0.1) * m / h
+        }
         switch mode {
         case .balloon: balloonFront(&ctx, size: size, live: live, run: run)
         case .heart: heart(&ctx, size: size, live: live, run: run)
@@ -286,8 +302,11 @@ final class PlayScene {
         guard !s.isEmpty else { return }
         var g = ctx
         g.opacity = 0.85
+        // above the target, unless the target is up there too; then just below it
+        var y = 0.2
+        if abs(targetY - y) < reach + 0.05 { y = targetY + reach + 0.055 }
         g.draw(Text(s).font(.footnote.weight(.medium)).foregroundColor(Palette.foam),
-               at: CGPoint(x: size.width / 2, y: size.height * 0.2))
+               at: CGPoint(x: size.width / 2, y: size.height * y))
     }
 
     private func levelCaption(_ run: LevelRun?, fallback: String) -> String {
@@ -301,7 +320,7 @@ final class PlayScene {
 
     /// The eight energy centers, from the base of the body up through the head, and the eighth
     /// above it, as fractions of the screen's height; and the color each glows.
-    static let centerY: [Double] = [0.84, 0.76, 0.68, 0.585, 0.50, 0.42, 0.345, 0.15]
+    static let centerY: [Double] = [0.80, 0.725, 0.65, 0.57, 0.49, 0.415, 0.345, 0.15]
     static let centerRGB: [(Double, Double, Double)] = [
         (0.95, 0.25, 0.25), (1.0, 0.55, 0.20), (1.0, 0.85, 0.25), (0.35, 0.85, 0.45),
         (0.30, 0.65, 1.0), (0.38, 0.38, 0.95), (0.70, 0.45, 1.0), (1.0, 0.96, 0.85)]
@@ -976,7 +995,11 @@ final class PlayScene {
         let appear = pt < 2.5 ? 0 : smooth((pt - 2.5) / 0.8)
         let c = CGPoint(x: bx, y: by + (aloft || liftShown > 0.05 ? sin(t * 0.9) * R * 0.04 : 0))
         FocusColor.ring(&ctx, at: c, radius: R * 1.55, F: run?.won == true ? 1 : live.F, fill: fillShown, glow: 0.06)
-        if appear > 0.01 {
+        let in3D = place == .bigSur
+        Scene3D.shared.setBalloon(Balloon3DState(on: in3D, x: Double(c.x), y: Double(c.y), R: R,
+                                                 tilt: lean + (aloft ? 0.05 * speed : 0) + gust * 0.08 * sin(t * 1.3),
+                                                 heat: heat, appear: appear))
+        if appear > 0.01 && !in3D {
             var g = ctx
             g.opacity = appear
             g.translateBy(x: c.x, y: c.y)
@@ -1334,9 +1357,18 @@ final class PlayScene {
                                                center: p, startRadius: 0, endRadius: fr * 2))
                 ctx.fill(heartPath(center: p, radius: fr * 0.6, soft: 0.35), with: .color(Color(red: 0.7, green: 0.92, blue: 1).opacity(0.85)))
             }
-            drawHeartCenter(&ctx, c: c, r: r, open: open, pulse: pulse, strain: strain)
+            if game == .ember {
+                // Ember's heart is the real 3D one
+                Scene3D.shared.setHeart(Heart3DState(on: true, x: Double(c.x), y: Double(c.y), r: r, depth: depthShown,
+                                                     open: open, pulse: pulse, appear: appear))
+            } else {
+                drawHeartCenter(&ctx, c: c, r: r, open: open, pulse: pulse, strain: strain)
+            }
             burstR = r
+        } else {
+            Scene3D.shared.setHeart(Heart3DState())
         }
+        if game != .ember { Scene3D.shared.setHeart(Heart3DState()) }
 
         guard let rn = run else { return }
         var s: String
