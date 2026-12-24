@@ -266,8 +266,10 @@ final class LevelStore: ObservableObject {
         } else if let d = UserDefaults.standard.data(forKey: LevelStore.oldKey),
                   let old = try? JSONDecoder().decode([Int: Best].self, from: d) {
             // carry stars over from the old numbering, by name
-            for (n, b) in old where n >= 1 && n <= Levels.oldKeys.count { best[Levels.oldKeys[n - 1]] = b }
-            if let e = try? JSONEncoder().encode(best) { UserDefaults.standard.set(e, forKey: LevelStore.key) }
+            var moved: [String: Best] = [:]
+            for (n, b) in old where n >= 1 && n <= Levels.oldKeys.count { moved[Levels.oldKeys[n - 1]] = b }
+            if let e = try? JSONEncoder().encode(moved) { UserDefaults.standard.set(e, forKey: LevelStore.key) }
+            best = moved
         }
         if let d = UserDefaults.standard.data(forKey: LevelStore.streakKey),
            let st = try? JSONDecoder().decode(PlayStreak.self, from: d) {
