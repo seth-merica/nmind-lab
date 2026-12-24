@@ -27,6 +27,8 @@ struct Balloon3DState {
 
 final class Scene3D: NSObject, SCNSceneRendererDelegate {
     static let shared = Scene3D()
+    /// whether the heart model loaded; without it Ember keeps its drawn heart
+    static let heartMesh = Scene3D.heartGeometry()
 
     private let lock = NSLock()
     private var heartState = Heart3DState()
@@ -94,7 +96,7 @@ final class Scene3D: NSObject, SCNSceneRendererDelegate {
 
     private func buildHeart() {
         scene.rootNode.addChildNode(heart)
-        if let g = Scene3D.heartGeometry() {
+        if let g = Scene3D.heartMesh {
             heartBody.geometry = g
             heartMaterial.lightingModel = .physicallyBased
             heartMaterial.diffuse.contents = UIColor(red: 0.86, green: 0.22, blue: 0.34, alpha: 1)

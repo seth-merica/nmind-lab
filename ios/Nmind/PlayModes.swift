@@ -1357,7 +1357,7 @@ final class PlayScene {
                                                center: p, startRadius: 0, endRadius: fr * 2))
                 ctx.fill(heartPath(center: p, radius: fr * 0.6, soft: 0.35), with: .color(Color(red: 0.7, green: 0.92, blue: 1).opacity(0.85)))
             }
-            if game == .ember {
+            if game == .ember && Scene3D.heartMesh != nil {
                 // Ember's heart is the real 3D one
                 Scene3D.shared.setHeart(Heart3DState(on: true, x: Double(c.x), y: Double(c.y), r: r, depth: depthShown,
                                                      open: open, pulse: pulse, appear: appear))

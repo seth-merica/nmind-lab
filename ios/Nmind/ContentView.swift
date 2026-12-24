@@ -135,7 +135,7 @@ struct ContentView: View {
             }
 
             // the 3D layer (Ember's heart, the Big Sur balloon) over the 2D scene
-            if engine.running && !engine.calibrating, let lv = journey.run?.level, lv.game == .ember || lv.place == .bigSur {
+            if engine.running && !engine.calibrating, let lv = journey.run?.level, (lv.game == .ember && Scene3D.heartMesh != nil) || lv.place == .bigSur {
                 Scene3DView()
                     .ignoresSafeArea()
                     .allowsHitTesting(false)
