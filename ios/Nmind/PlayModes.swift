@@ -748,7 +748,7 @@ final class PlayScene {
         }
 
         let drift = dt * (0.035 + 0.13 * speed)
-        for i in things.indices where things[i].kind != .orb && things[i].state == 0 {
+        for i in things.indices where [.lantern, .gate, .obstacle].contains(things[i].kind) && things[i].state == 0 {
             let oldX = things[i].x
             things[i].x -= drift + (things[i].kind == .obstacle && things[i].ob == .birds ? 0.03 * dt : 0)
             if things[i].kind != .obstacle || things[i].ob != .spire {
@@ -777,7 +777,7 @@ final class PlayScene {
                 }
             case .obstacle:
                 if things[i].x < -0.25 { things[i].state = 2; things[i].doneAt = t }
-            case .orb: break
+            case .orb, .star, .comet, .mote: break
             }
         }
 
