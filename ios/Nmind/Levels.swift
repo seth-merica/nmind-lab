@@ -45,6 +45,10 @@ struct Level: Identifiable, Equatable {
     var place: Place? = nil
     var obstacles = 0
     var pops = false
+    /// a stable name, so saved stars survive renumbering
+    var key = ""
+    /// the game this level plays: every level in a theme plays as its own game
+    var game: Game = .plain
 
     var id: Int { n }
     var collectibles: Int { lanterns + gates + orbs }
@@ -57,6 +61,7 @@ struct Level: Identifiable, Equatable {
     }
 
     private var threeStarBase: String {
+        if game == .follow { return "stay with the lead balloon \(Int((share * 100).rounded()))% of the flight" }
         if collectibles > 0 {
             if lanterns > 0 && gates > 0 { return "every lantern and gate" }
             if lanterns > 0 { return "all \(lanterns) lanterns" }
@@ -68,74 +73,129 @@ struct Level: Identifiable, Equatable {
 
     var goal: String {
         if mode == .heart { return bursts == 1 ? "Burst the heart" : "Burst \(bursts) hearts" }
-        return "Fill the ring"
+        switch game {
+        case .constellation: return "Light all 8 stars"
+        case .rise: return "Fill all eight centers"
+        case .climb: return "Raise the light to the eighth center"
+        case .call: return "Answer all eight centers"
+        default: return "Fill the ring"
+        }
     }
+    /// games whose progress the scene works out itself (it can fall back), not the ring's fill
+    var sceneProgress: Bool { [.constellation, .climb, .call].contains(game) }
+}
+
+/// What each level plays. Within a theme, each is its own game.
+enum Game: String {
+    // First Light, Deeper and The Void: the tunnel
+    case plain, soften, returns, glide, orbs, spiral, prism, still, constellation, comets, fade, finale
+    // Energy Centers
+    case rise, climb, call
+    // Skyward
+    case flight, gates, lanterns, wind, follow, night, horizon
+    // Heartbeat
+    case ember, waves, petals, gather, twin, breathe
 }
 
 enum Levels {
-    static let chapters = ["First Light", "Skyward", "Heartbeat", "Deeper", "The Void"]
+    static let chapters = ["First Light", "Skyward", "Heartbeat", "Deeper", "Energy Centers", "The Void"]
 
     static let all: [Level] = [
+        // First Light: learning to rest on the center
         Level(n: 1, chapter: 0, name: "First Light", mode: .tunnel, minutes: 1, fill: 40, hold: 10, share: 0.65,
-              intro: "Rest your eyes on the center. While the ring glows green, it fills."),
+              intro: "Rest your eyes on the center. While the ring glows green, it fills.", key: "firstLight", game: .plain),
         Level(n: 2, chapter: 0, name: "Soft Gaze", mode: .tunnel, minutes: 1.25, fill: 50, hold: 15, share: 0.7,
-              intro: "Soften your face. A loose jaw and a smooth brow count as much as steady eyes.", world: 1),
+              intro: "Frost has formed round the ring. A loose jaw and a smooth brow melt it, and soft focus fills faster.", world: 1,
+              key: "softGaze", game: .soften),
         Level(n: 3, chapter: 0, name: "Return", mode: .tunnel, minutes: 1.5, fill: 60, hold: 15, share: 0.7,
-              intro: "Drifting is fine. Every time you come back to green, a spark lights.", world: 2),
+              intro: "Drifting is fine. Every time you come back to green, a spark lights. Gather the returns.", world: 2,
+              key: "return", game: .returns),
         Level(n: 4, chapter: 0, name: "The Long Glide", mode: .tunnel, minutes: 2, fill: 85, hold: 25, share: 0.75,
-              intro: "Stay mellow and the void pulls you into a dive.", world: 3),
+              intro: "Stay mellow and the void pulls you into a dive.", world: 3, key: "longGlide", game: .glide),
 
-        Level(n: 5, chapter: 1, name: "Ground Crew", mode: .balloon, minutes: 1.25, fill: 45, hold: 15, share: 0.75,
-              intro: "Over the cliffs of Big Sur. Your focus heats the burner, and deeper focus lifts the balloon off the ground.",
-              place: .bigSur),
-        Level(n: 6, chapter: 1, name: "Lift-Off", mode: .balloon, minutes: 1.5, fill: 60, hold: 20, share: 0.75,
-              intro: "St. Petersburg and the Sunshine Skyway. Once you're up, the balloon goes where you look. Steer around the birds; a bump only nudges it.",
-              place: .stPete, obstacles: 4),
-        Level(n: 7, chapter: 1, name: "Drift", mode: .balloon, minutes: 2, fill: 80, hold: 25, share: 0.75,
-              intro: "Koh Samui. Lanterns float ahead; look at one to fly to it, and ease around the kites.", lanterns: 8,
-              place: .kohSamui, obstacles: 5),
+        // Skyward: the balloon, a different flight in each place
+        Level(n: 5, chapter: 1, name: "Ground Crew", mode: .balloon, minutes: 1.5, fill: 50, hold: 15, share: 0.75,
+              intro: "Big Sur. Focus heats the burner and lifts you off the cliffs. Gulls cross your path; a bump only nudges you, so steer away.",
+              place: .bigSur, obstacles: 3, key: "groundCrew", game: .flight),
+        Level(n: 6, chapter: 1, name: "Skyway", mode: .balloon, minutes: 2, fill: 70, hold: 20, share: 0.75,
+              intro: "St. Petersburg and the Sunshine Skyway. Thread the balloon through the gates. Birds and kites only bump you here.", gates: 6,
+              place: .stPete, obstacles: 5, key: "liftOff", game: .gates),
+        Level(n: 7, chapter: 1, name: "Lantern Festival", mode: .balloon, minutes: 2, fill: 80, hold: 25, share: 0.75,
+              intro: "Koh Samui. Gather the floating lanterns. From here on, touching a kite or a bird pops the balloon.", lanterns: 8,
+              place: .kohSamui, obstacles: 5, pops: true, key: "drift", game: .lanterns),
         Level(n: 8, chapter: 1, name: "Sea Breeze", mode: .balloon, minutes: 2.5, fill: 100, hold: 30, share: 0.75,
-              intro: "Rio, past Sugarloaf. Fly through the gates. Tension stirs the wind, so stay soft.", gates: 6, wind: true,
-              place: .rio, obstacles: 6),
-        Level(n: 9, chapter: 1, name: "Golden Hour", mode: .balloon, minutes: 3, fill: 120, hold: 40, share: 0.8,
-              intro: "Sunset over Manila Bay. From here on, touching a kite or a bird pops the balloon, so steer clear.", lanterns: 10,
-              place: .manila, obstacles: 6, pops: true),
+              intro: "Rio, past Sugarloaf. A sea breeze pushes the balloon around; steer against it. Tension makes it gust, so stay soft.", wind: true,
+              place: .rio, obstacles: 6, pops: true, key: "seaBreeze", game: .wind),
+        Level(n: 9, chapter: 1, name: "Golden Hour", mode: .balloon, minutes: 3, fill: 110, hold: 35, share: 0.6,
+              intro: "Sunset over Manila Bay. A lead balloon shows the way. Fly beside it and follow where it goes.",
+              place: .manila, obstacles: 5, pops: true, key: "goldenHour", game: .follow),
+        Level(n: 10, chapter: 1, name: "Night Flight", mode: .balloon, minutes: 3.5, fill: 130, hold: 45, share: 0.8,
+              intro: "Cappadocia before dawn, among the fairy chimneys. Lanterns glow only as bright as you are calm.", lanterns: 10,
+              place: .cappadocia, obstacles: 7, pops: true, key: "nightFlight", game: .night),
+        Level(n: 11, chapter: 1, name: "Horizon", mode: .balloon, minutes: 4, fill: 160, hold: 60, share: 0.85,
+              intro: "The Grand Canyon, with every skill at once: lanterns, gates, wind and rock spires.", lanterns: 6, gates: 5, wind: true,
+              place: .grandCanyon, obstacles: 9, pops: true, key: "horizon", game: .horizon),
 
-        Level(n: 10, chapter: 2, name: "Ember", mode: .heart, minutes: 1.5, fill: 0, hold: 20, share: 0.75,
-              intro: "Deeper focus grows the heart. Hold it deep until it fills the ring and bursts.", bursts: 1, heartSeconds: 30),
-        Level(n: 11, chapter: 2, name: "Pulse", mode: .heart, minutes: 2, fill: 0, hold: 25, share: 0.8,
-              intro: "The heart beats with yours. Two to burst.", bursts: 2, heartSeconds: 30),
-        Level(n: 12, chapter: 2, name: "Bloom", mode: .heart, minutes: 2.5, fill: 0, hold: 30, share: 0.8,
-              intro: "Three hearts, each a little fuller before it goes.", bursts: 3, heartSeconds: 34),
-        Level(n: 13, chapter: 2, name: "Open Heart", mode: .heart, minutes: 3.5, fill: 0, hold: 45, share: 0.8,
-              intro: "Four hearts. The last one opens into the void.", bursts: 4, heartSeconds: 40),
+        // Heartbeat: the heart center, a different game each time
+        Level(n: 12, chapter: 2, name: "Ember", mode: .heart, minutes: 1.5, fill: 0, hold: 20, share: 0.75,
+              intro: "Deeper focus grows the heart center. Hold it deep until it fills the ring and bursts.", bursts: 1, heartSeconds: 30,
+              key: "ember", game: .ember),
+        Level(n: 13, chapter: 2, name: "Pulse", mode: .heart, minutes: 2, fill: 0, hold: 25, share: 0.8,
+              intro: "The heart sends out a wave every few beats. Be in the green as a wave reaches the ring and it lights a bead. Eight beads burst it.",
+              bursts: 2, heartSeconds: 30, key: "pulse", game: .waves),
+        Level(n: 14, chapter: 2, name: "Bloom", mode: .heart, minutes: 2.5, fill: 0, hold: 30, share: 0.8,
+              intro: "Eight petals wrap the heart. Hold steady and they open one at a time; a slip closes the one that's opening.",
+              bursts: 2, heartSeconds: 34, key: "bloom", game: .petals),
+        Level(n: 15, chapter: 2, name: "Gather", mode: .heart, minutes: 3, fill: 0, hold: 30, share: 0.8,
+              intro: "The heart goes where you look. Warm lights drift in; carry the heart to each one while you stay calm.",
+              bursts: 2, heartSeconds: 36, key: "openHeart", game: .gather),
+        Level(n: 16, chapter: 2, name: "Twin Flame", mode: .heart, minutes: 3.5, fill: 0, hold: 45, share: 0.85,
+              intro: "A second flame circles your heart. Deep focus draws it in; when the two meet, they burst together.",
+              bursts: 2, heartSeconds: 38, key: "twinFlame", game: .twin),
+        Level(n: 17, chapter: 2, name: "Heart of Light", mode: .heart, minutes: 4.5, fill: 0, hold: 60, share: 0.85,
+              intro: "Breathe with the heart: in as it opens, out as it softens. Steady breath and calm focus fill it with light.",
+              bursts: 3, heartSeconds: 42, key: "heartOfLight", game: .breathe),
 
-        Level(n: 14, chapter: 3, name: "Steer", mode: .tunnel, minutes: 2.5, fill: 100, hold: 30, share: 0.8,
-              intro: "Your eyes steer the tunnel. Look at each light as it comes and gather it.", orbs: 6, world: 4),
-        Level(n: 15, chapter: 3, name: "Spiral", mode: .tunnel, minutes: 3, fill: 120, hold: 40, share: 0.8,
-              intro: "The center wanders further. Follow it softly.", wander: 1.6, world: 5),
-        Level(n: 16, chapter: 3, name: "Prism", mode: .tunnel, minutes: 3.5, fill: 150, hold: 45, share: 0.8,
-              intro: "A world of rare color. Dives come one after another.", world: 7),
-        Level(n: 17, chapter: 3, name: "Still Water", mode: .tunnel, minutes: 4, fill: 180, hold: 60, share: 0.85,
-              intro: "The ring keeps its progress to itself. Trust the stillness.", hidden: true, world: 6),
-        Level(n: 18, chapter: 3, name: "Night Flight", mode: .balloon, minutes: 4, fill: 180, hold: 60, share: 0.8,
-              intro: "Cappadocia before dawn, among the fairy chimneys. Lanterns glow brightest when you are calm.", lanterns: 10,
-              place: .cappadocia, obstacles: 8, pops: true),
+        // Deeper: the tunnel asks more of you
+        Level(n: 18, chapter: 3, name: "Steer", mode: .tunnel, minutes: 2.5, fill: 100, hold: 30, share: 0.8,
+              intro: "Your eyes steer the tunnel. Look at each light as it comes and gather it.", orbs: 6, world: 4,
+              key: "steer", game: .orbs),
+        Level(n: 19, chapter: 3, name: "Spiral", mode: .tunnel, minutes: 3, fill: 120, hold: 40, share: 0.8,
+              intro: "The center wanders further. Follow it softly.", wander: 1.6, world: 5, key: "spiral", game: .spiral),
+        Level(n: 20, chapter: 3, name: "Prism", mode: .tunnel, minutes: 3.5, fill: 150, hold: 45, share: 0.8,
+              intro: "A world of rare color. Dives come one after another.", world: 7, key: "prism", game: .prism),
+        Level(n: 21, chapter: 3, name: "Still Water", mode: .tunnel, minutes: 4, fill: 180, hold: 60, share: 0.85,
+              intro: "The ring keeps its progress to itself. Trust the stillness.", hidden: true, world: 6, key: "stillWater", game: .still),
+        Level(n: 22, chapter: 3, name: "Constellation", mode: .tunnel, minutes: 4, fill: 160, hold: 50, share: 0.8,
+              intro: "Stars appear one at a time. Look at each and hold calm until it lights; together they draw a constellation.",
+              world: 10, key: "constellation", game: .constellation),
 
-        Level(n: 19, chapter: 4, name: "Twin Flame", mode: .heart, minutes: 4.5, fill: 0, hold: 60, share: 0.85,
-              intro: "Five hearts, and each burst makes the void brighter.", bursts: 5, heartSeconds: 42),
-        Level(n: 20, chapter: 4, name: "Horizon", mode: .balloon, minutes: 5, fill: 240, hold: 75, share: 0.85,
-              intro: "The Grand Canyon, with every balloon skill at once: lanterns, gates, wind and rock spires.", lanterns: 8, gates: 6, wind: true,
-              place: .grandCanyon, obstacles: 10, pops: true),
-        Level(n: 21, chapter: 4, name: "Deep Field", mode: .tunnel, minutes: 5, fill: 240, hold: 75, share: 0.85,
-              intro: "The longest dive yet, with lights to gather in the deep.", orbs: 8, world: 8),
-        Level(n: 22, chapter: 4, name: "Heart of Light", mode: .heart, minutes: 6, fill: 0, hold: 90, share: 0.85,
-              intro: "Six hearts, slower to fill, brighter when they burst.", bursts: 6, heartSeconds: 48),
-        Level(n: 23, chapter: 4, name: "Quiet Mind", mode: .tunnel, minutes: 7, fill: 330, hold: 120, share: 0.85,
-              intro: "No progress shown. Only the stillness, until it's done.", hidden: true, world: 9),
-        Level(n: 24, chapter: 4, name: "The Void", mode: .tunnel, minutes: 8, fill: 400, hold: 150, share: 0.9,
-              intro: "The finale. All the way in.", wander: 1.3, world: 12),
+        // Energy Centers: energy moves through the eight centers, from the base to above the head
+        Level(n: 23, chapter: 4, name: "Rising", mode: .tunnel, minutes: 3, fill: 120, hold: 40, share: 0.8,
+              intro: "Eight centers, from the base of the body to above the head. Focus fills each one, and the energy moves up to the next.",
+              world: 11, key: "rising", game: .rise),
+        Level(n: 24, chapter: 4, name: "The Climb", mode: .tunnel, minutes: 3.5, fill: 150, hold: 45, share: 0.8,
+              intro: "The light climbs while you're in the green and slips back when you're not. Carry it all the way to the eighth center.",
+              world: 11, key: "climb", game: .climb),
+        Level(n: 25, chapter: 4, name: "Call and Answer", mode: .tunnel, minutes: 4, fill: 150, hold: 45, share: 0.8,
+              intro: "One center at a time glows and calls you, in no set order. Look at it and hold calm until it's full.",
+              world: 11, key: "callAnswer", game: .call),
+
+        // The Void
+        Level(n: 26, chapter: 5, name: "Deep Field", mode: .tunnel, minutes: 5, fill: 240, hold: 75, share: 0.85,
+              intro: "Comets cross the deep. Follow each one with your eyes and catch it before it's gone.", orbs: 8, world: 8,
+              key: "deepField", game: .comets),
+        Level(n: 27, chapter: 5, name: "Quiet Mind", mode: .tunnel, minutes: 6, fill: 300, hold: 120, share: 0.85,
+              intro: "No ring, no numbers. As your mind quiets, the light dims to a single point. Rest there until it's done.", hidden: true, world: 9,
+              key: "quietMind", game: .fade),
+        Level(n: 28, chapter: 5, name: "The Void", mode: .tunnel, minutes: 8, fill: 400, hold: 150, share: 0.9,
+              intro: "The finale. All the way in.", wander: 1.3, world: 12, key: "void", game: .finale),
     ]
+
+    /// The keys of the 24 levels as they were numbered before 0.34, for carrying saved stars over.
+    static let oldKeys = ["firstLight", "softGaze", "return", "longGlide", "groundCrew", "liftOff", "drift", "seaBreeze",
+                          "goldenHour", "ember", "pulse", "bloom", "openHeart", "steer", "spiral", "prism", "stillWater",
+                          "nightFlight", "twinFlame", "horizon", "deepField", "heartOfLight", "quietMind", "void"]
 
     static func level(_ n: Int) -> Level? { all.first { $0.n == n } }
 }
@@ -182,7 +242,8 @@ struct StreakNews {
 /// Stars and progress, kept on this phone.
 final class LevelStore: ObservableObject {
     static let shared = LevelStore()
-    private static let key = "nmind.levels.v1"
+    private static let oldKey = "nmind.levels.v1"
+    private static let key = "nmind.levels.v2"
     private static let streakKey = "nmind.streak.v1"
     @Published private(set) var streak = PlayStreak()
     private static let devKey = "nmind.dev.v1"
@@ -193,14 +254,20 @@ final class LevelStore: ObservableObject {
     }
 
     struct Best: Codable { var stars = 0; var seconds = 0.0; var share = 0.0 }
-    @Published private(set) var best: [Int: Best] = [:]
+    /// best results by level key
+    @Published private(set) var best: [String: Best] = [:]
     /// the level shown on the start screen
     @Published var selected: Int
 
     private init() {
         if let d = UserDefaults.standard.data(forKey: LevelStore.key),
-           let b = try? JSONDecoder().decode([Int: Best].self, from: d) {
+           let b = try? JSONDecoder().decode([String: Best].self, from: d) {
             best = b
+        } else if let d = UserDefaults.standard.data(forKey: LevelStore.oldKey),
+                  let old = try? JSONDecoder().decode([Int: Best].self, from: d) {
+            // carry stars over from the old numbering, by name
+            for (n, b) in old where n >= 1 && n <= Levels.oldKeys.count { best[Levels.oldKeys[n - 1]] = b }
+            if let e = try? JSONEncoder().encode(best) { UserDefaults.standard.set(e, forKey: LevelStore.key) }
         }
         if let d = UserDefaults.standard.data(forKey: LevelStore.streakKey),
            let st = try? JSONDecoder().decode(PlayStreak.self, from: d) {
@@ -242,8 +309,9 @@ final class LevelStore: ObservableObject {
                           today: st.playedToday, best: newBest && extended)
     }
 
-    func stars(_ n: Int) -> Int { best[n]?.stars ?? 0 }
-    var totalStars: Int { best.values.reduce(0) { $0 + $1.stars } }
+    private func keyFor(_ n: Int) -> String { Levels.level(n)?.key ?? "n\(n)" }
+    func stars(_ n: Int) -> Int { best[keyFor(n)]?.stars ?? 0 }
+    var totalStars: Int { Levels.all.reduce(0) { $0 + stars($1.n) } }
     func unlocked(_ n: Int) -> Bool { devMode || n == 1 || stars(n - 1) > 0 }
     /// the first level not yet finished, or the last one
     var nextUp: Int { Levels.all.first { stars($0.n) == 0 }?.n ?? Levels.all.count }
@@ -251,12 +319,13 @@ final class LevelStore: ObservableObject {
     /// Saves a finished level. Returns true if it beat the stars you had.
     @discardableResult
     func record(_ n: Int, stars: Int, seconds: Double, share: Double) -> Bool {
-        var b = best[n] ?? Best()
+        let k = keyFor(n)
+        var b = best[k] ?? Best()
         let better = stars > b.stars
         b.stars = max(b.stars, stars)
         b.seconds = b.seconds == 0 ? seconds : min(b.seconds, seconds)
         b.share = max(b.share, share)
-        best[n] = b
+        best[k] = b
         if let d = try? JSONEncoder().encode(best) { UserDefaults.standard.set(d, forKey: LevelStore.key) }
         return better
     }
@@ -278,6 +347,10 @@ final class LevelRun {
     /// balloons popped on obstacles, and whether the scene is between balloons (no fill then)
     var pops = 0
     var paused = false
+    /// games that work out their own progress (constellation, the climb, call and answer), 0 to 1
+    var custom = 0.0
+    /// Golden Hour: seconds flown beside the lead balloon
+    var followSeconds = 0.0
     /// set when the level is won; the scene plays the finish, then the session ends
     var wonAt: Double?
     /// the zone right now: 2 green, 1 orange, 0 red
@@ -296,6 +369,7 @@ final class LevelRun {
     /// 0 to 1: how far the level is
     var progress: Double {
         if level.mode == .heart { return min(1, Double(bursts) / Double(max(1, level.bursts))) }
+        if level.sceneProgress { return min(1, custom) }
         return min(1, filled / max(1, level.fill))
     }
 
@@ -314,7 +388,9 @@ final class LevelRun {
         case 1: rate = 0.35 + 0.4 * assist
         default: rate = 0.1 * assist
         }
-        filled += rate * dt
+        // Soft Gaze: soft, mellow focus fills faster
+        let soft = level.game == .soften && mellow && zone >= 1 ? 1.5 : 1.0
+        filled += rate * soft * dt
         if zone == 2 {
             greenSeconds += dt
             run += dt
@@ -332,11 +408,13 @@ final class LevelRun {
     func finishNow() {
         filled = max(filled, level.fill)
         bursts = max(bursts, level.bursts)
+        custom = 1
     }
 
     /// The level's goal is met.
     var goalMet: Bool {
         if level.mode == .heart { return bursts >= level.bursts }
+        if level.sceneProgress { return custom >= 1 }
         return filled >= level.fill
     }
 
@@ -346,7 +424,11 @@ final class LevelRun {
         guard won else { return 0 }
         var s = 1
         if bestRun >= level.hold { s += 1 }
-        let third = (level.collectibles > 0 ? collected >= level.collectibles : share >= level.share) && (!level.pops || pops == 0)
+        let met: Bool
+        if level.game == .follow { met = elapsed > 0 && followSeconds / elapsed >= level.share }
+        else if level.collectibles > 0 { met = collected >= level.collectibles }
+        else { met = share >= level.share }
+        let third = met && (!level.pops || pops == 0)
         if third { s += 1 }
         return s
     }

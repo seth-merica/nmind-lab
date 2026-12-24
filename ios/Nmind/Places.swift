@@ -61,6 +61,101 @@ enum Place: String, CaseIterable {
         }
     }
 
+    /// Depth and detail in front of the scene's own layers, the same for every place: soft sun
+    /// rays, other balloons far off, distant birds, haze along the horizon, and a near layer that
+    /// slides past faster than the land, with a soft darkening at the edges.
+    func depth(_ ctx: inout GraphicsContext, size: CGSize, scroll: Double, t: Double) {
+        let w = Double(size.width), h = Double(size.height), m = min(w, h)
+        if let s = sun {
+            // a few broad, faint rays turning very slowly
+            let c = CGPoint(x: s.x * w, y: s.y * h)
+            for k in 0..<5 {
+                let a = Double(k) * 0.55 + 0.9 + 0.04 * sin(t * 0.05 + Double(k))
+                let spread = 0.08
+                var ray = Path()
+                ray.move(to: c)
+                ray.addLine(to: CGPoint(x: Double(c.x) + cos(a - spread) * h * 1.2, y: Double(c.y) + sin(a - spread) * h * 1.2))
+                ray.addLine(to: CGPoint(x: Double(c.x) + cos(a + spread) * h * 1.2, y: Double(c.y) + sin(a + spread) * h * 1.2))
+                ray.closeSubpath()
+                var g = ctx
+                g.clip(to: Path(CGRect(x: 0, y: 0, width: w, height: Place.horizon * h)))
+                g.fill(ray, with: .radialGradient(Gradient(colors: [s.glow.opacity(0.10), s.glow.opacity(0)]),
+                                                  center: c, startRadius: 0, endRadius: h * 0.9))
+            }
+        }
+        // other balloons, far away, drifting at their own pace
+        let hues: [(Double, Double, Double)] = [(0.95, 0.42, 0.40), (0.98, 0.78, 0.30), (0.40, 0.75, 0.85), (0.62, 0.45, 0.85), (0.35, 0.78, 0.50)]
+        for i in 0..<5 {
+            let seed = Double(i)
+            let depth = 0.35 + 0.65 * frac(seed * 0.618 + 0.21)            // 0.35 far, 1 nearer
+            let x = loopX(frac(seed * 0.377 + 0.1) * 1.6, scroll + t * 0.006 * (1 + seed * 0.2), 0.02 + 0.04 * depth, 1.6, w)
+            let y = (0.22 + 0.38 * frac(seed * 0.83 + 0.4)) * h + 6 * sin(t * 0.3 + seed)
+            let r = m * 0.012 * (0.6 + 1.2 * depth)
+            let (cr, cg, cb) = hues[i]
+            let haze = night ? 0.35 : 0.45 * (1 - depth) + 0.15
+            if night {
+                ctx.fill(Path(ellipseIn: CGRect(x: x - r * 2.5, y: y - r * 1.2, width: r * 5, height: r * 5)),
+                         with: .radialGradient(Gradient(colors: [rgb(1, 0.7, 0.35, 0.35), .clear]), center: CGPoint(x: x, y: y + r), startRadius: 0, endRadius: r * 2.5))
+            }
+            var env = Path()
+            env.addEllipse(in: CGRect(x: x - r, y: y - r, width: r * 2, height: r * 2.2))
+            ctx.fill(env, with: .linearGradient(Gradient(colors: [rgb(cr, cg, cb, 0.95 - haze), rgb(cr * 0.6, cg * 0.6, cb * 0.6, 0.95 - haze)]),
+                                                startPoint: CGPoint(x: x - r, y: y - r), endPoint: CGPoint(x: x + r, y: y + r)))
+            ctx.fill(Path(CGRect(x: x - r * 0.18, y: y + r * 1.55, width: r * 0.36, height: r * 0.3)), with: .color(rgb(0.3, 0.2, 0.12, 0.8 - haze)))
+        }
+        // distant birds, a loose line of them
+        if !night {
+            for i in 0..<7 {
+                let seed = Double(i)
+                let x = loopX(0.3 + seed * 0.035, scroll * 0.5 + t * 0.012, 0.06, 1.8, w)
+                let y = (0.30 + 0.02 * sin(seed * 2.1)) * h + seed * 3
+                let span = 4.0 + seed * 0.3
+                let flap = sin(t * 4 + seed)
+                var b = Path()
+                b.move(to: CGPoint(x: x - span, y: y - span * 0.3 * flap))
+                b.addQuadCurve(to: CGPoint(x: x, y: y), control: CGPoint(x: x - span * 0.5, y: y - span * 0.5))
+                b.addQuadCurve(to: CGPoint(x: x + span, y: y - span * 0.3 * flap), control: CGPoint(x: x + span * 0.5, y: y - span * 0.5))
+                ctx.stroke(b, with: .color(rgb(0.15, 0.15, 0.2, 0.45)), lineWidth: 1.1)
+            }
+        }
+        // haze where the land meets the sky
+        let hazeC = skyStops.last?.0 ?? .white
+        ctx.fill(Path(CGRect(x: 0, y: (Place.horizon - 0.08) * h, width: w, height: 0.14 * h)),
+                 with: .linearGradient(Gradient(colors: [hazeC.opacity(0), hazeC.opacity(night ? 0.10 : 0.22), hazeC.opacity(0)]),
+                                       startPoint: CGPoint(x: 0, y: (Place.horizon - 0.08) * h), endPoint: CGPoint(x: 0, y: (Place.horizon + 0.06) * h)))
+        // the near layer: grasses and wildflowers on land, foam lines on water
+        let landy = self == .bigSur || self == .cappadocia || self == .grandCanyon
+        for i in 0..<26 {
+            let seed = Double(i)
+            let x = loopX(frac(seed * 0.618 + 0.05) * 1.4, scroll, 0.55, 1.4, w)
+            let y = (0.90 + 0.09 * frac(seed * 0.4142)) * h
+            if landy {
+                let hh = (10 + 16 * frac(seed * 0.73)) * m / 400
+                let sway = 2 * sin(t * 0.9 + seed)
+                var blade = Path()
+                for k in -1...1 {
+                    blade.move(to: CGPoint(x: x + Double(k) * 3, y: y))
+                    blade.addQuadCurve(to: CGPoint(x: x + Double(k) * 6 + sway, y: y - hh), control: CGPoint(x: x + Double(k) * 3, y: y - hh * 0.6))
+                }
+                let ink = night ? rgb(0.10, 0.10, 0.16) : (self == .grandCanyon ? rgb(0.45, 0.36, 0.20) : rgb(0.25, 0.42, 0.18))
+                ctx.stroke(blade, with: .color(ink.opacity(0.9)), style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
+                if i % 4 == 0 && !night {
+                    let flower = self == .grandCanyon ? rgb(0.98, 0.78, 0.30) : rgb(0.98, 0.62, 0.30)
+                    ctx.fill(Path(ellipseIn: CGRect(x: x + sway - 2.5, y: y - hh - 2.5, width: 5, height: 5)), with: .color(flower))
+                }
+            } else {
+                var foam = Path()
+                let len = 10 + 18 * frac(seed * 0.9)
+                foam.move(to: CGPoint(x: x - len, y: y)); foam.addLine(to: CGPoint(x: x + len, y: y))
+                ctx.stroke(foam, with: .color(Color.white.opacity(0.18 + 0.12 * sin(t * 0.7 + seed))), lineWidth: 1.5)
+            }
+        }
+        // a soft vignette, for depth
+        ctx.fill(Path(CGRect(x: 0, y: 0, width: w, height: h)),
+                 with: .radialGradient(Gradient(colors: [.clear, .clear, Color.black.opacity(night ? 0.35 : 0.18)]),
+                                       center: CGPoint(x: w / 2, y: h * 0.45), startRadius: 0, endRadius: max(w, h) * 0.75))
+    }
+
     private var skyStops: [(Color, Double)] {
         switch self {
         case .bigSur: return [(rgb(0.34, 0.55, 0.82), 0), (rgb(0.66, 0.79, 0.92), 0.45), (rgb(0.99, 0.86, 0.72), 0.70)]
