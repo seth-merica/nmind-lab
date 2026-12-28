@@ -205,7 +205,8 @@ final class Journey: ObservableObject {
                 field.reward(seconds: 8)
                 show(Banner(title: "Level \(r.level.n) complete", detail: "Let it settle for a moment.", tone: .reward), for: 4)
             }
-            if r.won && clock - wonClock > 3.2 {
+            // the Grove's finish is longer: the tree bursts and its leaves fly past you
+            if r.won && clock - wonClock > (r.level.mode == .tree ? 4.8 : 3.2) {
                 engine.stop()
                 return
             }

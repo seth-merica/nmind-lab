@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 fileprivate func cl(_ x: Double, _ a: Double = 0, _ b: Double = 1) -> Double { min(b, max(a, x)) }
 fileprivate func mix(_ a: Double, _ b: Double, _ t: Double) -> Double { a + (b - a) * t }
@@ -266,7 +267,7 @@ final class PlayScene {
         case .heart: stepHeart(dt: dt, F: F, reading: reading, hr: live.hrConf > 0.15 && live.hr > 35 && live.hr < 180 ? live.hr : 60,
                                run: run, field: field)
         case .tunnel: stepTunnel(dt: dt, F: F, reading: reading, mellow: live.verdict == .mellow, engine: engine, run: run, field: field, sz: sz)
-        case .tree: stepTree(dt: dt, F: F, reading: reading, tense: tense, run: run, field: field, sz: sz)
+        case .tree: stepTree(dt: dt, F: F, reading: reading, tense: tense, run: run, field: field, sz: sz, engine: engine)
         }
 
         for i in sparks.indices {
@@ -1448,23 +1449,44 @@ final class PlayScene {
 
     // MARK: tree (the Grove)
 
-    // The Grove: each game has its own tree in its own home, shaped by the player's settings.
-    // Seedling grows a coast redwood with your focus; Still Wind blows through a dragon blood
-    // tree when focus slips and settles when you're calm; First Blossoms asks you to look at each
-    // glowing bud on a cherry and hold calm until it opens; Four Seasons moves a Japanese maple
-    // through the year as you hold focus; Deep Roots spreads a fig's roots while you stay steady.
+    // The Grove: every game grows its tree the same way, from light. Focus first gathers light
+    // down to one point on the ground; it sinks in and a seedling of that species comes up; held
+    // focus grows it to a sapling and on to a full tree, its foliage arriving the way that species
+    // gets it. When focus slips the growth pauses and the light dims; the tree never shrinks back.
+    // Fully grown, deep focus releases it: one soft swell of light, and the tree's own leaves or
+    // petals fly out past you in depth. Each game asks something of its own on the way:
+    //   Seedling, a coast redwood: plain steady focus, needles from the first sprout.
+    //   Still Wind, a dragon blood tree: wind rises when focus slips; it releases only once still,
+    //     and its leaves spiral out on the last breath of wind.
+    //   First Blossoms, a cherry: grows bare, then you look at each glowing bud until it opens.
+    //   Four Seasons, a Japanese maple: spring leaves, summer red, then deep focus turns it to autumn
+    //     fire; its leaves tumble free into the first snow.
+    //   Deep Roots, a Moreton Bay fig: the roots spread as you stay steady and send light up; at the
+    //     release the light rises from the roots before the canopy bursts.
     private let tree = FractalTree(TreeStyle.load())
     private var treeT0 = 0.0, treeGrowShown = 0.0, treeWind = 0.4
+    /// how far the tree has come, 0 to 1 (gather, seedling, growth), and the release's charge
+    private var treeG = 0.0, treeGShown = 0.0, treeCharge = 0.0, treeLight = 0.0
+    private var treeBurstAt = -100.0, treeBurstDone = false
     private var buds: [Int] = [], budsOpen = 0, budDwell = 0.0
     private struct Faller { var x, y, vx, vy, rot, vr: Double; let kind: Int; let color: Int; let born: Double }
     private var fallers: [Faller] = []
     private var treeOrigin = CGPoint.zero
     private var rootPulses: [Double] = [], nextPulse = 0.0
+    private var treeHoldSent = -1.0
+    /// a leaf in flight after the release: x and y on the screen's plane (z = 1), z toward you
+    private struct Leaf3D { var x, y, z, vx, vy, vz, rot, vr, flip, vflip: Double; let size: Double; let color: Int; let shape: Int }
+    private var flyers: [Leaf3D] = []
+    private var flyLast = 0.0
+
+    // the stages, as shares of the tree's way
+    private static let gatherEnd = 0.12, seedEnd = 0.20
 
     private func resetTree(_ lv: Level, _ g: inout Engine.Guide) {
         tree.update(TreeStyle.load(), species: lv.game.treeSpecies)
-        treeT0 = t; treeGrowShown = lv.game == .seedling ? 0.25 : 0; treeWind = tree.style.wind
-        budsOpen = 0; budDwell = 0; fallers = []; rootPulses = []; nextPulse = t + 2
+        treeT0 = t; treeGrowShown = 0; treeWind = tree.style.wind
+        treeG = 0; treeGShown = 0; treeCharge = 0; treeLight = 0; treeBurstAt = -100; treeBurstDone = false
+        budsOpen = 0; budDwell = 0; fallers = []; rootPulses = []; nextPulse = t + 2; flyers = []; treeHoldSent = -1
         // ten buds among the tips, spread across the crown
         var rng = SeededRandom(tree.style.seed &+ 99)
         var pool = tree.tips
@@ -1474,35 +1496,88 @@ final class PlayScene {
             buds.append(pool.remove(at: k))
             pool.removeAll { abs($0 - buds.last!) < 6 }   // keep them apart
         }
-        if lv.game == .blossom { g.eyesLead = true }
-        else { g.holdHome = true; g.holdX = 0.5; g.holdY = PlayScene.crownY }
+        // the eyes start on the ground, where the light gathers
+        g.holdHome = true; g.holdX = 0.5; g.holdY = lv.game.treeSpecies.groundY - 0.04
     }
 
     /// where the crown's middle sits, as a fraction of the screen's height
     static let crownY = 0.47
 
-    private func stepTree(dt: Double, F: Double, reading: Bool, tense: Bool, run: LevelRun?, field: VoidField, sz: CGSize) {
+    private var reduceMotion: Bool { UIAccessibility.isReduceMotionEnabled }
+
+    private func stepTree(dt: Double, F: Double, reading: Bool, tense: Bool, run: LevelRun?, field: VoidField, sz: CGSize, engine: Engine) {
         guard let r = run else { return }
         let game = r.level.game
         let full = tree.fullGrow
-        // growth: Seedling grows with your focus; the others grow on their own as the level opens
-        let want = game == .seedling ? 0.25 + (full - 0.25) * (r.won ? 1 : r.progress) : full * (1 - pow(1 - min(1, (t - treeT0) / 5), 2))
-        treeGrowShown += (want - treeGrowShown) * min(1, dt / (game == .seedling ? 0.8 : 0.2))
+        // the tree's way comes from the level's fill, which only moves forward: it pauses when focus slips
+        let growPart = game == .blossom ? 0.82 : 0.88
+        treeG = r.won ? 1 : max(treeG, min(1, r.filled / max(1, r.level.fill * growPart)))
+        treeGShown += (treeG - treeGShown) * min(1, dt / 0.7)
+        // the light brightens with focus and dims when it slips
+        let lightWant = reading ? cl((F - 0.35) / 0.45) : 0.1
+        treeLight += (lightWant - treeLight) * min(1, dt / 0.6)
+        let gp = treeGShown
+        let grownT = cl((gp - PlayScene.seedEnd) / (1 - PlayScene.seedEnd - 0.12))
+        let sproutT = cl((gp - PlayScene.gatherEnd) / (1 - PlayScene.gatherEnd))
+        treeGrowShown = gp < PlayScene.gatherEnd ? 0 : full * (0.10 + 0.90 * grownT)
+        _ = sproutT
+
         // wind: Still Wind blows when focus slips or you tense; elsewhere a gentle breeze
         let base = tree.style.wind
         var windWant = base * (0.6 + (tense ? 0.6 : 0))
         if game == .stillwind {
             windWant = 0.15 + 1.9 * cl((0.74 - (reading ? F : 0)) / 0.4) + (tense ? 0.4 : 0)
-            if r.won { windWant = 0.1 }
+            if r.won { windWant = treeBurstDone ? 0.1 : 0.9 }
         }
         treeWind += (windWant - treeWind) * min(1, dt / 1.5)
-        let w = Double(sz.width), h = Double(sz.height), m = min(w, h)
-        // things falling from the crown: leaves in the wind and in autumn, snow in winter
-        let season = game == .seasons ? (r.won ? 4.0 : r.progress * 4) : 0
+
+        // the eyes follow the light: on the ground while it gathers, then up with the growing crown
+        let foot = tree.species.groundY - 0.04
+        let crownAt = mix(foot, PlayScene.crownY, smooth(grownT))
+        let budsPhase = game == .blossom && treeG >= 1 && budsOpen < buds.count && !r.won
+        if budsPhase {
+            if treeHoldSent != -2 { treeHoldSent = -2; var g = Engine.Guide(); g.eyesLead = true; engine.setGuide(g) }
+        } else if abs(crownAt - treeHoldSent) > 0.003 {
+            treeHoldSent = crownAt
+            var g = Engine.Guide(); g.holdHome = true; g.holdX = 0.5; g.holdY = crownAt
+            engine.setGuide(g)
+        }
+
+        // First Blossoms: once grown, look at the glowing bud and hold calm until it opens
+        if budsPhase {
+            let b = buds[budsOpen]
+            if b < tree.ends.count {
+                let p = tree.ends[b]
+                let w = Double(sz.width), h = Double(sz.height), m = min(w, h)
+                let d = hypot(Double(p.x) - cx * w, Double(p.y) - cy * h)
+                let per = max(2.5, r.level.fill / 10 * 0.3)
+                if d < 0.085 * m && reading && F >= 0.6 { budDwell += dt / per } else { budDwell = max(0, budDwell - dt / (per * 2)) }
+                if budDwell >= 1 {
+                    budsOpen += 1; budDwell = 0
+                    Soundscape.shared.steer()
+                    sparkBurst(at: p, count: 16, speed: 0.18, hearts: false)
+                }
+            }
+        }
+        let budsDone = game != .blossom || budsOpen >= buds.count
+
+        // the release: fully grown (and bloomed), deep focus charges it; it eases back slowly when focus slips.
+        // A level running long asks a little less.
+        let assist = cl((r.elapsed - 1.5 * r.level.minutes * 60) / (r.level.minutes * 60))
+        let deep = reading && F >= 0.80 - 0.08 * assist && !tense
+        let still = game != .stillwind || treeWind < 0.45
+        if treeG >= 1 && budsDone && !r.won {
+            if deep && still { treeCharge = min(1, treeCharge + dt / 3.5) } else { treeCharge = max(0, treeCharge - dt / 9) }
+        }
+        let budShare = game == .blossom ? (Double(budsOpen) + budDwell) / Double(max(1, buds.count)) : 0
+        let way: Double = game == .blossom ? 0.55 * treeG + 0.35 * budShare + 0.10 * treeCharge : 0.90 * treeG + 0.10 * treeCharge
+        r.custom = (r.won || treeCharge >= 1) ? 1 : min(0.999, way)
+
+        let w = Double(sz.width)
+        // things falling: Still Wind's leaves in the wind, snow after the maple's release
         var rate = 0.0, kind = 0
-        if game == .stillwind { rate = max(0, treeWind - 0.6) * 3 }
-        if game == .seasons && season >= 2 && season < 3.2 { rate = 2.5 }
-        if game == .seasons && season >= 3 && season < 4 { rate = 7; kind = 1 }
+        if game == .stillwind && !r.won { rate = max(0, treeWind - 0.6) * 3 * cl(gp * 2 - 1) }
+        if game == .seasons && r.won { rate = 9; kind = 1 }
         if rate > 0 && Double.random(in: 0...1) < rate * dt && !tree.ends.isEmpty {
             let src = tree.tips.isEmpty ? 0 : tree.tips[Int.random(in: 0..<tree.tips.count)]
             let p = kind == 1 ? CGPoint(x: Double.random(in: 0...w), y: -10) : (src < tree.ends.count ? tree.ends[src] : .zero)
@@ -1516,30 +1591,13 @@ final class PlayScene {
             fallers[i].rot += fallers[i].vr * dt
         }
         fallers.removeAll { $0.y > Double(treeOrigin.y) + 20 || t - $0.born > 20 }
-        // Deep Roots: while you're steady and green, light runs in from the root tips and up the
-        // trunk into the crown, every few seconds
-        if game == .roots && !r.won && reading && F >= 0.6 && !tense && t >= nextPulse {
+        // Deep Roots: while you're steady, light runs in from the root tips and up into the crown;
+        // faster as the release charges
+        if game == .roots && !r.won && gp > PlayScene.seedEnd && reading && F >= 0.6 && !tense && t >= nextPulse {
             rootPulses.append(t)
-            nextPulse = t + 2.6
+            nextPulse = t + 2.6 - 1.6 * treeCharge
         }
         rootPulses.removeAll { t - $0 > 3.2 }
-        // First Blossoms: look at the glowing bud and hold calm until it opens
-        if game == .blossom && !r.won && budsOpen < buds.count && treeGrowShown > full - 0.3 {
-            let b = buds[budsOpen]
-            if b < tree.ends.count {
-                let p = tree.ends[b]
-                let d = hypot(Double(p.x) - cx * w, Double(p.y) - cy * h)
-                let per = max(2.5, r.level.fill / 10 * 0.35)
-                if d < 0.085 * m && reading && F >= 0.6 { budDwell += dt / per } else { budDwell = max(0, budDwell - dt / (per * 2)) }
-                if budDwell >= 1 {
-                    budsOpen += 1; budDwell = 0
-                    Soundscape.shared.steer()
-                    sparkBurst(at: p, count: 22, speed: 0.22, hearts: false)
-                    if budsOpen == buds.count { field.bloom() }
-                }
-            }
-            r.custom = (Double(budsOpen) + budDwell) / Double(max(1, buds.count))
-        }
     }
 
     private var treeSeason = 1.0
@@ -1552,52 +1610,94 @@ final class PlayScene {
         let w = Double(size.width), h = Double(size.height), m = min(w, h)
         let game = run?.level.game ?? .seedling
         treeOrigin = CGPoint(x: w / 2, y: tree.species.groundY * h)
-        let full = tree.fullGrow
-        var look = TreeLook(grow: treeGrowShown, wind: treeWind)
-        let grownIn = cl(treeGrowShown - (full - 1))
-        switch game {
-        case .seedling:
-            // the redwood's sprays grow with its limbs
-            look.leafAmount = 1
-        case .blossom:
-            // the cherry blooms a little more with each bud you open
-            look.overlay = .blossoms
-            let opened = run.map { $0.won ? 1.0 : (Double(budsOpen) + budDwell) / Double(max(1, buds.count)) } ?? 0
-            look.leafAmount = (0.10 + 0.90 * opened) * grownIn
-        case .seasons:
-            // spring's new leaves, summer's deep red, autumn's blaze, winter's bare branches and snow
-            let sn = run.map { $0.won ? 4.0 : $0.progress * 4 } ?? 1
-            treeSeason = sn >= 4 ? 0 : sn
-            look.overlay = .leaves
-            if sn < 1 || sn >= 4 {
-                look.leafAmount = sn >= 4 ? cl((t - wonT) / 2) : 0.35 + 0.65 * cl(sn)
-            } else {
-                look.autumn = cl(sn - 2)
-                look.leafAmount = sn < 3 ? (sn < 2 ? 1 : 1 - 0.35 * (sn - 2)) : 0.65 * (1 - cl((sn - 3) * 1.5))
-                look.snow = cl((sn - 3) * 1.5)
-            }
-            look.leafAmount *= grownIn
-        case .roots:
-            look.leafAmount = grownIn
-            look.rootReach = run.map { $0.won ? 1.0 : 0.25 + 0.75 * $0.progress } ?? 0.25
-        default:
-            look.leafAmount = grownIn
+        let won = run?.won ?? false
+        let gp = treeGShown
+        let grownT = cl((gp - PlayScene.seedEnd) / (1 - PlayScene.seedEnd - 0.12))
+        let sproutT = cl((gp - PlayScene.gatherEnd) / (PlayScene.seedEnd - PlayScene.gatherEnd))
+        if won && !treeBurstDone { treeBurstDone = true; treeBurstAt = t }
+        let since = t - treeBurstAt
+        let after = treeBurstDone ? cl(since / 0.9) : 0       // how far the crown has emptied
+
+        // 1. gather: light drawn down to one point on the ground
+        let foot = treeOrigin
+        if gp < PlayScene.seedEnd + 0.02 {
+            drawGather(&ctx, foot: foot, w: w, h: h, m: m, gp: gp, sprout: sproutT)
         }
-        if game != .seasons { treeSeason = 1 }
-        tree.draw(&ctx, origin: treeOrigin, bounds: size, look: look, t: t)
-        // Deep Roots: the light running in along the roots and up into the crown
+
+        // 2 and 3. the seedling, then the tree, growing with its own foliage
+        if gp >= PlayScene.gatherEnd {
+            var look = TreeLook(grow: treeGrowShown, wind: treeWind)
+            // a seedling is small; it reaches full size as it grows
+            look.size = 0.07 + 0.93 * pow(smooth(cl((gp - PlayScene.gatherEnd) / (1 - PlayScene.gatherEnd - 0.08))), 0.85)
+            switch game {
+            case .seedling:
+                look.leafAmount = 1                                   // needles from the first sprout
+            case .stillwind:
+                look.leafAmount = cl((grownT - 0.55) / 0.40)          // the umbrella crown fills in last
+            case .blossom:
+                // bare while it grows, as cherries are; each bud you open adds to the bloom
+                look.overlay = .blossoms
+                let opened = won ? 1.0 : (Double(budsOpen) + budDwell) / Double(max(1, buds.count))
+                look.leafAmount = treeG >= 1 ? 0.06 + 0.94 * opened : 0
+            case .seasons:
+                // spring's new leaves while it grows, summer red when grown, autumn as the release charges
+                look.overlay = .leaves
+                look.leafAmount = 0.25 + 0.75 * cl((grownT - 0.15) / 0.6)
+                look.autumn = won ? 1 : treeCharge
+            case .roots:
+                look.leafAmount = cl((grownT - 0.30) / 0.55)          // the canopy spreads in the middle of its growth
+                look.rootReach = 0.15 + 0.85 * grownT
+            default:
+                look.leafAmount = grownT
+            }
+            // after the release the crown has given its leaves away; the redwood and fig keep some
+            if treeBurstDone {
+                let keep: Double
+                switch game {
+                case .seedling: keep = 0.45
+                case .roots: keep = 0.35
+                case .stillwind: keep = 0.25
+                default: keep = 0
+                }
+                look.leafAmount *= 1 - (1 - keep) * after
+                if game == .seasons { look.snow = cl((since - 1.2) / 2.5) }
+            }
+            // the maple's garden: summer while it grows, autumn as it charges, winter after the release
+            if game == .seasons { treeSeason = treeBurstDone && since > 1.0 ? 3.5 : (treeCharge > 0.3 ? 2 : 1) } else { treeSeason = 1 }
+            // the tree's own light, behind the crown, brighter with focus
+            let auraR = tree.lastScale * 2.2
+            let auraC = CGPoint(x: Double(foot.x), y: Double(foot.y) - tree.lastScale * 1.4)
+            let auraA = (0.10 + 0.22 * treeLight) * cl(gp * 3 - 0.5) * (1 - 0.7 * after)
+            ctx.fill(Path(ellipseIn: CGRect(x: Double(auraC.x) - auraR, y: Double(auraC.y) - auraR, width: auraR * 2, height: auraR * 2)),
+                     with: .radialGradient(Gradient(colors: [Color(red: 1, green: 0.93, blue: 0.72).opacity(auraA), .clear]),
+                                           center: auraC, startRadius: 0, endRadius: auraR))
+            tree.draw(&ctx, origin: treeOrigin, bounds: size, look: look, t: t)
+            // the seedling's light still sinking into the ground around its foot
+            if sproutT < 1 {
+                let gr = m * 0.06 * (1 - sproutT)
+                ctx.fill(Path(ellipseIn: CGRect(x: Double(foot.x) - gr, y: Double(foot.y) - gr * 0.5, width: gr * 2, height: gr)),
+                         with: .radialGradient(Gradient(colors: [Color(red: 1, green: 0.94, blue: 0.7).opacity(0.8 * (1 - sproutT)), .clear]),
+                                               center: foot, startRadius: 0, endRadius: gr))
+            }
+        }
+
+        // Deep Roots: the light running in along the roots and up into the crown; at the release,
+        // one last rise from the roots before the canopy bursts
         if game == .roots {
-            for p0 in rootPulses {
+            var pulses = rootPulses
+            if treeBurstDone && since < 1.4 { pulses.append(treeBurstAt - 1.6) }
+            for p0 in pulses {
                 let k = (t - p0) / 3.2
+                guard k >= 0 && k <= 1 else { continue }
                 for re in tree.rootEnds {
-                    // in along the root for the first half, then up the trunk
                     let q: CGPoint
                     if k < 0.5 {
                         let u = k / 0.5
                         q = CGPoint(x: Double(re.x) + (Double(tree.foot.x) - Double(re.x)) * u, y: Double(re.y) + (Double(tree.foot.y) - Double(re.y)) * u)
                     } else {
                         let u = (k - 0.5) / 0.5
-                        q = CGPoint(x: tree.foot.x, y: Double(tree.foot.y) - (Double(tree.foot.y) - PlayScene.crownY * h) * u)
+                        let topY = Double(tree.foot.y) - tree.lastScale * 1.3
+                        q = CGPoint(x: tree.foot.x, y: Double(tree.foot.y) - (Double(tree.foot.y) - topY) * u)
                     }
                     let a = sin(Double.pi * k)
                     let gr = m * 0.03
@@ -1609,70 +1709,274 @@ final class PlayScene {
         }
 
         // First Blossoms: the buds, closed and glowing until you open them
-        if game == .blossom {
-            let pal = tree.species.leaves(tree.style.palette, overlay: .blossoms)
-            for (k, b) in buds.enumerated() where b < tree.ends.count {
-                let p = tree.ends[b]
-                if k < budsOpen {
-                    let r = m * 0.024
-                    let c = pal[k % pal.count]
-                    for p5 in 0..<5 {
-                        let th = Double(p5) / 5 * 2 * Double.pi + Double(k)
-                        ctx.fill(Path(ellipseIn: CGRect(x: Double(p.x) + cos(th) * r * 0.9 - r, y: Double(p.y) + sin(th) * r * 0.9 - r, width: r * 2, height: r * 2)),
-                                 with: .color(Color(red: c.0, green: c.1, blue: c.2).opacity(0.95)))
-                    }
-                    ctx.fill(Path(ellipseIn: CGRect(x: Double(p.x) - r * 0.4, y: Double(p.y) - r * 0.4, width: r * 0.8, height: r * 0.8)),
-                             with: .color(Color(red: 1, green: 0.85, blue: 0.5)))
-                } else if k == budsOpen {
-                    let pulse = 0.5 + 0.5 * sin(t * 2.2)
-                    let r = m * (0.012 + 0.008 * budDwell)
-                    ctx.fill(Path(ellipseIn: CGRect(x: Double(p.x) - r * 4, y: Double(p.y) - r * 4, width: r * 8, height: r * 8)),
-                             with: .radialGradient(Gradient(colors: [Color(red: 1, green: 0.8, blue: 0.85).opacity(0.5 + 0.3 * pulse), .clear]),
-                                                   center: p, startRadius: 0, endRadius: r * 4))
-                    ctx.fill(Path(ellipseIn: CGRect(x: Double(p.x) - r, y: Double(p.y) - r, width: r * 2, height: r * 2)),
-                             with: .color(Color(red: 1, green: 0.72, blue: 0.80)))
-                    if budDwell > 0.01 {
-                        var arc = Path()
-                        arc.addArc(center: p, radius: m * 0.045, startAngle: .radians(-Double.pi / 2), endAngle: .radians(-Double.pi / 2 + budDwell * 2 * Double.pi), clockwise: false)
-                        ctx.stroke(arc, with: .color(FocusColor.color(1, opacity: 0.85)), style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
-                    }
-                } else {
-                    let r = m * 0.007
-                    ctx.fill(Path(ellipseIn: CGRect(x: Double(p.x) - r, y: Double(p.y) - r, width: r * 2, height: r * 2)),
-                             with: .color(Color(red: 0.9, green: 0.55, blue: 0.62).opacity(0.8)))
-                }
-            }
+        if game == .blossom && treeG >= 1 && !treeBurstDone {
+            drawBuds(&ctx, m: m)
         }
-        // falling leaves and snow
-        let autumnCols = TreeSpecies.mapleAutumn
+
+        // Still Wind's leaves in the wind, and the maple's first snow
         let ownCols = tree.species.leaves(tree.style.palette, overlay: tree.style.overlay)
         for f in fallers {
             if f.kind == 1 {
                 ctx.fill(Path(ellipseIn: CGRect(x: f.x - 1.6, y: f.y - 1.6, width: 3.2, height: 3.2)), with: .color(Color.white.opacity(0.85)))
             } else {
-                let c = game == .stillwind ? ownCols[f.color % ownCols.count] : autumnCols[f.color % autumnCols.count]
+                let c = ownCols[f.color % ownCols.count]
                 var g = ctx
                 g.translateBy(x: f.x, y: f.y)
                 g.rotate(by: .radians(f.rot))
                 g.fill(Path(ellipseIn: CGRect(x: -5, y: -2.4, width: 10, height: 4.8)), with: .color(Color(red: c.0, green: c.1, blue: c.2).opacity(0.9)))
             }
         }
-        // the ring: on the crown, or with your eyes for First Blossoms
-        let c = CGPoint(x: cx * w, y: cy * h)
-        FocusColor.ring(&ctx, at: c, radius: m * (game == .blossom ? 0.05 : 0.075), F: run?.won == true ? 1 : live.F, fill: fillShown, glow: 0.04)
-        guard let r = run else { return }
-        var s = ""
-        switch game {
-        case .seedling: s = treeGrowShown < full - 0.05 ? "Focus to grow the redwood" : "Fully grown"
-        case .stillwind: s = treeWind > 0.9 ? "The wind rises when focus slips. Settle it." : (treeWind < 0.35 ? "Still" : "Settling")
-        case .blossom: s = budsOpen < buds.count ? "Blossom \(budsOpen + 1) of \(buds.count) · look at the glowing bud" : "In full bloom"
-        case .seasons:
-            let sn = r.won ? 4.0 : r.progress * 4
-            s = sn < 1 ? "Spring" : (sn < 2 ? "Summer" : (sn < 3 ? "Autumn" : (sn < 4 ? "Winter" : "Spring again")))
-        case .roots: s = r.won ? "Rooted" : "Stay steady and the roots spread"
-        default: break
+
+        // 4. the release: one soft swell of light, then the tree's own foliage flies out past you
+        if treeBurstDone {
+            if flyers.isEmpty && since < 0.2 { launchFlyers(game: game, w: w, h: h) }
+            drawRelease(&ctx, w: w, h: h, m: m, since: since, game: game)
+        } else if treeCharge > 0.01 {
+            // the charge, as the crown's light gathering in
+            let c = CGPoint(x: Double(foot.x), y: Double(foot.y) - tree.lastScale * 1.4)
+            let rr = tree.lastScale * (1.2 + 0.6 * treeCharge)
+            ctx.fill(Path(ellipseIn: CGRect(x: Double(c.x) - rr, y: Double(c.y) - rr, width: rr * 2, height: rr * 2)),
+                     with: .radialGradient(Gradient(colors: [Color(red: 1, green: 0.95, blue: 0.8).opacity(0.22 * treeCharge), .clear]),
+                                           center: c, startRadius: 0, endRadius: rr))
         }
-        caption(&ctx, size: size, levelCaption(r, fallback: s))
+
+        // the ring: on the light as it gathers and grows, or with your eyes for First Blossoms' buds
+        let c = CGPoint(x: cx * w, y: cy * h)
+        let budsPhase = game == .blossom && treeG >= 1 && budsOpen < buds.count && !won
+        FocusColor.ring(&ctx, at: c, radius: m * (budsPhase ? 0.05 : 0.075), F: won ? 1 : live.F, fill: fillShown, glow: 0.04)
+        guard let r = run else { return }
+        caption(&ctx, size: size, levelCaption(r, fallback: treeCaption(game: game, won: won)))
+    }
+
+    private func treeCaption(game: Game, won: Bool) -> String {
+        let name: String
+        switch tree.species {
+        case .redwood: name = "coast redwood"
+        case .dragon: name = "dragon blood tree"
+        case .cherry: name = "cherry"
+        case .maple: name = "Japanese maple"
+        case .fig: name = "Moreton Bay fig"
+        }
+        if won { return game == .seasons ? "Into the first snow" : "Released" }
+        if treeGShown < PlayScene.gatherEnd { return "Focus gathers the light into the ground" }
+        if treeGShown < PlayScene.seedEnd { return "A \(name) seedling" }
+        if game == .blossom && treeG >= 1 && budsOpen < buds.count {
+            return "Blossom \(budsOpen + 1) of \(buds.count) · look at the glowing bud"
+        }
+        if treeG < 1 {
+            if game == .stillwind && treeWind > 0.9 { return "The wind rises when focus slips. Settle it." }
+            if game == .roots { return "Stay steady and the roots spread" }
+            if game == .seasons { return treeGShown < 0.6 ? "Spring" : "Summer" }
+            return treeGShown < 0.55 ? "A sapling" : "Growing"
+        }
+        if game == .stillwind && treeWind >= 0.45 { return "Still the wind to release it" }
+        if game == .seasons { return treeCharge < 0.05 ? "Deep focus turns it to autumn" : "Autumn" }
+        return treeCharge < 0.05 ? "Fully grown · deep focus releases it" : "Releasing"
+    }
+
+    /// Light drifting in from all around and gathering to one point on the ground; it sinks in as the seedling comes.
+    private func drawGather(_ ctx: inout GraphicsContext, foot: CGPoint, w: Double, h: Double, m: Double, gp: Double, sprout: Double) {
+        let g = smooth(cl(gp / PlayScene.gatherEnd))
+        let n = reduceMotion ? 40 : 90
+        let bright = 0.35 + 0.65 * treeLight
+        let fx = Double(foot.x), fy = Double(foot.y)
+        for i in 0..<n {
+            let a0 = Double(i) * 2.399963            // spread evenly around
+            let r0 = (0.45 + 0.55 * frac(Double(i) * 0.618)) * hypot(w, h) * 0.55
+            let swirl = a0 + 1.6 * g + 0.15 * sin(t * 0.5 + Double(i))
+            let rr = r0 * pow(1 - g, 1.4) + m * 0.012 * (1 - g)
+            let x = fx + cos(swirl) * rr
+            let y = fy + sin(swirl) * rr * 0.75 - (1 - g) * m * 0.05
+            let tw = 0.6 + 0.4 * sin(t * 1.3 + Double(i) * 1.7)
+            let a = bright * tw * (0.35 + 0.65 * g) * (1 - sprout)
+            let ms = m * (0.006 + 0.006 * frac(Double(i) * 0.37))
+            ctx.fill(Path(ellipseIn: CGRect(x: x - ms * 2.2, y: y - ms * 2.2, width: ms * 4.4, height: ms * 4.4)),
+                     with: .radialGradient(Gradient(colors: [Color(red: 1, green: 0.95, blue: 0.78).opacity(a), .clear]),
+                                           center: CGPoint(x: x, y: y), startRadius: 0, endRadius: ms * 2.2))
+        }
+        // the gathered light on the ground, growing as more arrives, then sinking in
+        let core = m * (0.02 + 0.07 * g) * (1 - 0.8 * sprout)
+        let ca = bright * (0.25 + 0.75 * g) * (1 - sprout)
+        ctx.fill(Path(ellipseIn: CGRect(x: fx - core * 2.5, y: fy - core * 1.4, width: core * 5, height: core * 2.8)),
+                 with: .radialGradient(Gradient(colors: [Color(red: 1, green: 0.96, blue: 0.82).opacity(ca), Color(red: 1, green: 0.8, blue: 0.5).opacity(ca * 0.3), .clear]),
+                                       center: foot, startRadius: 0, endRadius: core * 2.5))
+    }
+
+    private func drawBuds(_ ctx: inout GraphicsContext, m: Double) {
+        let pal = tree.species.leaves(tree.style.palette, overlay: .blossoms)
+        for (k, b) in buds.enumerated() where b < tree.ends.count {
+            let p = tree.ends[b]
+            if k < budsOpen {
+                let r = m * 0.024
+                let c = pal[k % pal.count]
+                for p5 in 0..<5 {
+                    let th = Double(p5) / 5 * 2 * Double.pi + Double(k)
+                    ctx.fill(Path(ellipseIn: CGRect(x: Double(p.x) + cos(th) * r * 0.9 - r, y: Double(p.y) + sin(th) * r * 0.9 - r, width: r * 2, height: r * 2)),
+                             with: .color(Color(red: c.0, green: c.1, blue: c.2).opacity(0.95)))
+                }
+                ctx.fill(Path(ellipseIn: CGRect(x: Double(p.x) - r * 0.4, y: Double(p.y) - r * 0.4, width: r * 0.8, height: r * 0.8)),
+                         with: .color(Color(red: 1, green: 0.85, blue: 0.5)))
+            } else if k == budsOpen {
+                let pulse = 0.5 + 0.5 * sin(t * 2.2)
+                let r = m * (0.012 + 0.008 * budDwell)
+                ctx.fill(Path(ellipseIn: CGRect(x: Double(p.x) - r * 4, y: Double(p.y) - r * 4, width: r * 8, height: r * 8)),
+                         with: .radialGradient(Gradient(colors: [Color(red: 1, green: 0.8, blue: 0.85).opacity(0.5 + 0.3 * pulse), .clear]),
+                                               center: p, startRadius: 0, endRadius: r * 4))
+                ctx.fill(Path(ellipseIn: CGRect(x: Double(p.x) - r, y: Double(p.y) - r, width: r * 2, height: r * 2)),
+                         with: .color(Color(red: 1, green: 0.72, blue: 0.80)))
+                if budDwell > 0.01 {
+                    var arc = Path()
+                    arc.addArc(center: p, radius: m * 0.045, startAngle: .radians(-Double.pi / 2), endAngle: .radians(-Double.pi / 2 + budDwell * 2 * Double.pi), clockwise: false)
+                    ctx.stroke(arc, with: .color(FocusColor.color(1, opacity: 0.85)), style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                }
+            } else {
+                let r = m * 0.007
+                ctx.fill(Path(ellipseIn: CGRect(x: Double(p.x) - r, y: Double(p.y) - r, width: r * 2, height: r * 2)),
+                         with: .color(Color(red: 0.9, green: 0.55, blue: 0.62).opacity(0.8)))
+            }
+        }
+    }
+
+    /// The tree's foliage leaving it: each leaf starts at a branch tip on the screen's plane and
+    /// most fly out toward you, so they grow as they come and pass the camera, large and soft.
+    private func launchFlyers(game: Game, w: Double, h: Double) {
+        let calm = reduceMotion
+        let n = calm ? 60 : (game == .blossom ? 240 : 190)
+        let tips = tree.tips.filter { $0 < tree.ends.count }
+        guard !tips.isEmpty else { return }
+        let cols = flyColors(game).count
+        let crown = CGPoint(x: Double(treeOrigin.x), y: Double(treeOrigin.y) - tree.lastScale * 1.4)
+        let shape: Int
+        switch game {
+        case .seedling: shape = 0        // redwood needle sprays
+        case .stillwind: shape = 1       // long narrow dragon blood leaves
+        case .blossom: shape = 2         // cherry petals
+        case .seasons: shape = 3         // five-pointed maple leaves
+        default: shape = 4               // the fig's big glossy ovals
+        }
+        flyers = []
+        flyers.reserveCapacity(n)
+        for i in 0..<n {
+            let tp = tree.ends[tips[i % tips.count]]
+            let px = Double(tp.x) + Double.random(in: -8...8), py = Double(tp.y) + Double.random(in: -8...8)
+            let ox = px - Double(crown.x), oy = py - Double(crown.y)
+            let d = max(1, hypot(ox, oy))
+            let out = Double.random(in: 40...140) * (calm ? 0.4 : 1)
+            var vx = ox / d * out, vy = oy / d * out - Double.random(in: 10...50)
+            if game == .stillwind {
+                // the last breath of wind turns them in a spiral
+                vx += -oy / d * 90; vy += ox / d * 90
+            }
+            if game == .roots { vy -= 60 }         // carried up on the light from the roots
+            let toward = calm ? Double.random(in: -0.06...0.02) : (i % 5 == 0 ? Double.random(in: 0.02...0.15) : -Double.random(in: 0.25...0.75))
+            let sz = (game == .blossom ? 5.0 : (game == .roots ? 9.0 : 7.0)) * Double.random(in: 0.7...1.3)
+            flyers.append(Leaf3D(x: px, y: py, z: Double.random(in: 0.95...1.1), vx: vx, vy: vy, vz: toward,
+                                 rot: Double.random(in: 0...6.28), vr: Double.random(in: -2.5...2.5),
+                                 flip: Double.random(in: 0...6.28), vflip: Double.random(in: 1.5...4.5),
+                                 size: sz, color: Int.random(in: 0..<cols), shape: shape))
+        }
+        flyLast = t
+    }
+
+    private func flyColors(_ game: Game) -> [TreePalette.RGB] {
+        switch game {
+        case .seasons: return TreeSpecies.mapleAutumn
+        case .blossom: return tree.species.leaves(tree.style.palette, overlay: .blossoms)
+        default: return tree.species.leaves(tree.style.palette, overlay: .leaves)
+        }
+    }
+
+    private func drawRelease(_ ctx: inout GraphicsContext, w: Double, h: Double, m: Double, since: Double, game: Game) {
+        // one soft swell of light from the crown: up over 0.7 s, down over 1.6 s; never a flash
+        let crown = CGPoint(x: Double(treeOrigin.x), y: Double(treeOrigin.y) - tree.lastScale * 1.4)
+        let swell = since < 0.7 ? smooth(since / 0.7) : max(0, 1 - (since - 0.7) / 1.6)
+        if swell > 0.01 {
+            let rr = tree.lastScale * (1.6 + 2.2 * cl(since / 1.8))
+            let a = (reduceMotion ? 0.28 : 0.42) * swell
+            ctx.fill(Path(ellipseIn: CGRect(x: Double(crown.x) - rr, y: Double(crown.y) - rr, width: rr * 2, height: rr * 2)),
+                     with: .radialGradient(Gradient(colors: [Color(red: 1, green: 0.96, blue: 0.84).opacity(a), Color(red: 1, green: 0.85, blue: 0.6).opacity(a * 0.35), .clear]),
+                                           center: crown, startRadius: 0, endRadius: rr))
+        }
+        // move the leaves
+        let dt = min(0.05, max(0, t - flyLast))
+        flyLast = t
+        let gravity = reduceMotion ? 18.0 : 34.0
+        for i in flyers.indices {
+            flyers[i].vx *= 1 - 0.35 * dt
+            flyers[i].vy += gravity * dt
+            flyers[i].x += flyers[i].vx * dt
+            flyers[i].y += flyers[i].vy * dt
+            flyers[i].z += flyers[i].vz * dt
+            flyers[i].rot += flyers[i].vr * dt
+            flyers[i].flip += flyers[i].vflip * dt
+        }
+        flyers.removeAll { $0.z < 0.12 || $0.y > h * 1.4 }
+        // far first, so the near ones pass in front
+        let vp = CGPoint(x: w / 2, y: h * 0.45)
+        let cols = flyColors(game)
+        let order = flyers.indices.sorted { flyers[$0].z > flyers[$1].z }
+        let fade = cl(1 - (since - 3.4) / 1.2)
+        for i in order {
+            let f = flyers[i]
+            let iz = 1 / f.z
+            let sx = Double(vp.x) + (f.x - Double(vp.x)) * iz
+            let sy = Double(vp.y) + (f.y - Double(vp.y)) * iz
+            let s = f.size * iz
+            guard sx > -s * 3 && sx < w + s * 3 && sy > -s * 3 && sy < h + s * 3 else { continue }
+            let c = cols[f.color % cols.count]
+            let col = Color(red: c.0, green: c.1, blue: c.2)
+            // close to the camera a leaf is out of focus: larger, softer, fainter
+            let nearK = cl((0.45 - f.z) / 0.33)
+            let alpha = (0.95 - 0.55 * nearK) * fade
+            let tumble = 0.25 + 0.75 * abs(cos(f.flip))      // turning edge-on as it tumbles
+            var g = ctx
+            g.translateBy(x: sx, y: sy)
+            g.rotate(by: .radians(f.rot))
+            g.scaleBy(x: 1, y: tumble)
+            if nearK > 0.05 {
+                let rr = s * 1.4
+                g.fill(Path(ellipseIn: CGRect(x: -rr, y: -rr * 0.6, width: rr * 2, height: rr * 1.2)),
+                       with: .radialGradient(Gradient(colors: [col.opacity(alpha), col.opacity(alpha * 0.5), .clear]),
+                                             center: .zero, startRadius: 0, endRadius: rr))
+            } else {
+                g.fill(leafShape(f.shape, s), with: .color(col.opacity(alpha)))
+                if f.shape == 3 || f.shape == 4 {
+                    var rib = Path()
+                    rib.move(to: CGPoint(x: -s * 0.9, y: 0)); rib.addLine(to: CGPoint(x: s * 0.9, y: 0))
+                    g.stroke(rib, with: .color(Color.black.opacity(0.18 * alpha)), lineWidth: max(0.5, s * 0.06))
+                }
+            }
+        }
+    }
+
+    private func leafShape(_ shape: Int, _ s: Double) -> Path {
+        var p = Path()
+        switch shape {
+        case 0:   // a short spray of redwood needles
+            for k in -2...2 {
+                let y = Double(k) * s * 0.22
+                p.addRoundedRect(in: CGRect(x: -s, y: y - s * 0.05, width: s * 2, height: s * 0.10), cornerSize: CGSize(width: s * 0.05, height: s * 0.05))
+            }
+        case 1:   // long and narrow
+            p.addEllipse(in: CGRect(x: -s * 1.4, y: -s * 0.18, width: s * 2.8, height: s * 0.36))
+        case 2:   // a petal, notched at the tip
+            p.move(to: CGPoint(x: -s, y: 0))
+            p.addQuadCurve(to: CGPoint(x: s * 0.9, y: -s * 0.12), control: CGPoint(x: 0, y: -s * 0.9))
+            p.addLine(to: CGPoint(x: s * 0.7, y: 0))
+            p.addLine(to: CGPoint(x: s * 0.9, y: s * 0.12))
+            p.addQuadCurve(to: CGPoint(x: -s, y: 0), control: CGPoint(x: 0, y: s * 0.9))
+        case 3:   // a maple leaf, five points
+            for k in 0..<10 {
+                let a = Double(k) / 10 * 2 * Double.pi - Double.pi / 2
+                let r = k % 2 == 0 ? s : s * 0.42
+                let pt = CGPoint(x: cos(a) * r, y: sin(a) * r)
+                if k == 0 { p.move(to: pt) } else { p.addLine(to: pt) }
+            }
+            p.closeSubpath()
+        default:  // a big glossy oval
+            p.addEllipse(in: CGRect(x: -s, y: -s * 0.55, width: s * 2, height: s * 1.1))
+        }
+        return p
     }
 
     // MARK: sparks

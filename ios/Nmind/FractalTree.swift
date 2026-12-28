@@ -108,6 +108,7 @@ struct TreeLook {
     var autumn = 0.0             // 0 to 1: leaves turn to autumn colours
     var snow = 0.0               // 0 to 1: snow along the branches
     var rootReach = 1.0          // 0 to 1: how far the roots have spread
+    var size = 1.0               // 0 to 1: the whole tree's size, from a seedling to fully grown
 }
 
 /// The Grove's trees, one for each game, each a species you'd know at a glance.
@@ -283,6 +284,8 @@ final class FractalTree {
     /// root tips and the trunk's foot on screen from the last draw
     private(set) var rootEnds: [CGPoint] = []
     private(set) var foot = CGPoint.zero
+    /// the trunk length in points, as last drawn
+    private(set) var lastScale = 100.0
     /// how far `grow` runs before the tree is fully grown
     private(set) var fullGrow = 10.0
     private var maxDepth = 9
@@ -532,7 +535,8 @@ final class FractalTree {
     /// Draws the tree, its shadow and roots, and its foliage, fitted inside `bounds` with its foot
     /// at `origin`.
     func draw(_ ctx: inout GraphicsContext, origin: CGPoint, bounds: CGSize, look: TreeLook, t: Double) {
-        let scale = fittedScale(origin: origin, bounds: bounds)
+        let scale = fittedScale(origin: origin, bounds: bounds) * max(0.02, look.size)
+        lastScale = scale
         let L = layout(origin: origin, scale: scale, look: look, t: t)
         ends = L.e
         foot = origin

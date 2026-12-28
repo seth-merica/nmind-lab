@@ -83,7 +83,7 @@ struct Level: Identifiable, Equatable {
         }
     }
     /// games whose progress the scene works out itself (it can fall back), not the ring's fill
-    var sceneProgress: Bool { [.constellation, .climb, .call, .blossom].contains(game) }
+    var sceneProgress: Bool { [.constellation, .climb, .call].contains(game) || mode == .tree }
 }
 
 /// What each level plays. Within a theme, each is its own game.
@@ -198,20 +198,20 @@ enum Levels {
 
         // Grove: the tree you shaped on the start screen
         Level(n: 26, chapter: 5, name: "Seedling", mode: .tree, minutes: 2, fill: 70, hold: 20, share: 0.75,
-              intro: "A coast redwood seed in a Big Sur forest. Your focus grows it, limb by limb, toward the light through the fog.",
+              intro: "A Big Sur forest. Focus gathers light into the ground, and a coast redwood rises from it toward the light through the fog. Fully grown, deep focus releases it.",
               key: "seedling", game: .seedling),
         Level(n: 27, chapter: 5, name: "Still Wind", mode: .tree, minutes: 2.5, fill: 100, hold: 30, share: 0.8,
-              intro: "A dragon blood tree on Socotra's high plateau. Wind blows through it when your focus slips or you tense. Calm settles it until it stands still.",
+              intro: "Socotra's high plateau. Light gathers and a dragon blood tree grows, its crown filling in last. Wind blows when your focus slips or you tense; it only releases once the air is still.",
               key: "stillWind", game: .stillwind),
         Level(n: 28, chapter: 5, name: "First Blossoms", mode: .tree, minutes: 3, fill: 120, hold: 35, share: 0.8,
-              intro: "A cherry by a pond in Kyoto at dusk. Buds glow one at a time; look at each and hold calm until it opens, and the tree blooms a little more.",
+              intro: "A pond in Kyoto at dusk. Light gathers and a cherry grows, bare as cherries are before they bloom. Then buds glow one at a time; look at each until it opens, and full bloom releases its petals.",
               key: "firstBlossoms", game: .blossom),
         Level(n: 29, chapter: 5, name: "Four Seasons", mode: .tree, minutes: 4, fill: 160, hold: 50, share: 0.85,
-              intro: "A Japanese maple in a garden. Hold your focus and it moves through the year: new spring leaves, deep summer red, autumn fire, winter snow, and spring again.",
+              intro: "A Japanese maple in a garden. Light gathers and it grows through spring into summer red. Deep focus turns it to autumn fire, and its leaves fly free into the first snow.",
               key: "fourSeasons", game: .seasons),
 
         Level(n: 30, chapter: 5, name: "Deep Roots", mode: .tree, minutes: 4, fill: 170, hold: 55, share: 0.85,
-              intro: "A Moreton Bay fig in a Sydney harbour park. Stay steady and its great roots spread across the ground, sending light up into the crown.",
+              intro: "A Sydney harbour park. Light gathers and a Moreton Bay fig grows, its great roots spreading as you stay steady and sending light up into the crown.",
               key: "deepRoots", game: .roots),
 
         // The Void
