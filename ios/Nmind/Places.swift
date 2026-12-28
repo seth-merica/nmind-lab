@@ -67,6 +67,10 @@ enum Place: String, CaseIterable {
             paintedRio(&ctx, w: w, h: h, s: scroll, progress: progress)
             return
         }
+        if let bay = PaintedBay.of(self), PlaceArt.has(bay.prefix + "_sky") {
+            bay.draw(&ctx, w: w, h: h, s: scroll, progress: progress)
+            return
+        }
         sky(&ctx, w: w, h: h, t: t, scroll: scroll)
         switch self {
         case .bigSur: bigSur(&ctx, w: w, h: h, s: scroll, t: t)
@@ -107,7 +111,7 @@ enum Place: String, CaseIterable {
             let seed = Double(i)
             let depth = 0.35 + 0.65 * frac(seed * 0.618 + 0.21)            // 0.35 far, 1 nearer
             let x = loopX(frac(seed * 0.377 + 0.1) * 1.6, scroll + t * 0.006 * (1 + seed * 0.2), 0.02 + 0.04 * depth, 1.6, w)
-            let lowest = self == .kohSamui || self == .rio ? 0.20 : 0.38   // high, clear of the Buddha and of Christ
+            let lowest = self == .kohSamui || self == .rio || self == .manila ? 0.20 : 0.38   // high, clear of the sacred landmarks
             let y = (0.22 + lowest * frac(seed * 0.83 + 0.4)) * h + 6 * sin(t * 0.3 + seed)
             let r = m * 0.012 * (0.6 + 1.2 * depth)
             let (cr, cg, cb) = hues[i]
@@ -139,6 +143,7 @@ enum Place: String, CaseIterable {
         }
         let painted = (self == .bigSur && PlaceArt.has("bigsur_sky")) || (self == .stPete && PlaceArt.has("stpete_sky"))
             || (self == .kohSamui && PlaceArt.has("samui_sky")) || (self == .rio && PlaceArt.has("rio_sky"))
+            || (PaintedBay.of(self).map { PlaceArt.has($0.prefix + "_sky") } ?? false)
         // haze where the land meets the sky
         if !painted {
             let hazeC = skyStops.last?.0 ?? .white
@@ -461,7 +466,9 @@ enum Place: String, CaseIterable {
         switch self {
         case .kohSamui: return PlaceArt.has("samui_sky") ? Place.samuiStatue(w: w, h: h, progress: p) : nil
         case .rio: return PlaceArt.has("rio_sky") ? Place.rioStatue(w: w, h: h, progress: p) : nil
-        default: return nil
+        default:
+            guard let bay = PaintedBay.of(self), PlaceArt.has(bay.prefix + "_sky") else { return nil }
+            return bay.sacred(w: w, h: h, progress: p)
         }
     }
 
@@ -838,6 +845,91 @@ enum PlaceArt {
         while x < w {
             if x + tw > 0 { ctx.draw(im, in: CGRect(x: x, y: bottom - height, width: tw + 0.5, height: height)) }
             x += tw
+        }
+    }
+}
+
+
+/// A balloon place painted in five layers, back to front: a sky that ends at the horizon; a sea
+/// that carries the far strip's reflections and so drifts with it; the far strip itself, slowest,
+/// easing to a stop and never repeating; a landmark that passes once from right to left; and the
+/// near lift-off layer, fastest, whose cut left end never shows. Manila is the first; the places
+/// still to come reuse it with their own numbers.
+struct PaintedBay {
+    let prefix: String
+    /// the far strip in its own pixels: width, height and the row its waterline is on; `rowsPerScreen`
+    /// of its rows fill the screen's height
+    let farW: Double, farH: Double, farWater: Double, rowsPerScreen: Double
+    /// the sea's top, in far-strip rows below the horizon
+    let seaDrop: Double
+    /// the landmark: its height as a share of the screen, its waterline row (of 1024), when it
+    /// starts across and how much of the game the crossing takes
+    let lmHeight: Double, lmWater: Double, lmStart: Double, lmSpan: Double
+    /// the sacred part of the landmark, in its pixels (of 1536 by 1024), that nothing covers
+    let sacredPx: CGRect
+    /// the near layer: its height as a share of the screen, the row (of 1024) that sits on the
+    /// balloon's ground line, where it starts (a share of the screen's width) and how fast it goes
+    let nearHeight: Double, nearGroundRow: Double, nearX0: Double, nearSpeed: Double
+
+    static func of(_ place: Place) -> PaintedBay? {
+        switch place {
+        case .manila:
+            // Strata 2000 leads the far strip, then Makati; Fort Santiago and Manila Cathedral pass
+            // once after Strata has had its moment; the Baywalk seawall with its jeepney and bangka
+            return PaintedBay(prefix: "manila", farW: 3002, farH: 652, farWater: 634, rowsPerScreen: 1912,
+                              seaDrop: 12, lmHeight: 0.42, lmWater: 905, lmStart: 0.20, lmSpan: 0.62,
+                              sacredPx: CGRect(x: 500, y: 12, width: 690, height: 720),
+                              nearHeight: 0.48, nearGroundRow: 790, nearX0: -0.30, nearSpeed: 0.24)
+        default: return nil
+        }
+    }
+
+    static let horizon = 0.77
+
+    func landmarkFrame(w: Double, h: Double, progress p: Double) -> CGRect {
+        let k = lmHeight * h / 1024
+        let lw = 1536 * k, lh = 1024 * k
+        let u = min(1, max(0, (p - lmStart) / lmSpan))
+        let x = w * 1.15 - u * (w * 1.15 + lw + 20)
+        return CGRect(x: x, y: 0.855 * h - lmWater * k, width: lw, height: lh)
+    }
+
+    func sacred(w: Double, h: Double, progress p: Double) -> CGRect? {
+        let f = landmarkFrame(w: w, h: h, progress: p)
+        let k = Double(f.height) / 1024
+        let r = CGRect(x: Double(f.minX) + Double(sacredPx.minX) * k, y: Double(f.minY) + Double(sacredPx.minY) * k,
+                       width: Double(sacredPx.width) * k, height: Double(sacredPx.height) * k)
+        return Double(r.maxX) > 0 && Double(r.minX) < w ? r : nil
+    }
+
+    func draw(_ ctx: inout GraphicsContext, w: Double, h: Double, s: Double, progress p: Double) {
+        let hz = PaintedBay.horizon * h
+        if let sky = PlaceArt.image(prefix + "_sky") {
+            let ia = Double(sky.size.width / max(1, sky.size.height))
+            let areaH = hz + 0.02 * h
+            var dw = w, dh = w / ia
+            if dh < areaH { dh = areaH; dw = dh * ia }
+            ctx.draw(Image(uiImage: sky), in: CGRect(x: (w - dw) / 2, y: areaH - dh, width: dw, height: dh))
+        }
+        let k = h / rowsPerScreen
+        let stripW = farW * k
+        let ox = max(0, stripW - w) * (1 - exp(-s * 0.02))
+        if let sea = PlaceArt.image(prefix + "_sea") {
+            let top = hz + seaDrop * k
+            ctx.draw(Image(uiImage: sea), in: CGRect(x: -ox, y: top, width: stripW, height: h - top + 2))
+        }
+        if let far = PlaceArt.image(prefix + "_far") {
+            ctx.draw(Image(uiImage: far), in: CGRect(x: -ox, y: hz - farWater * k, width: stripW, height: farH * k))
+        }
+        let lm = landmarkFrame(w: w, h: h, progress: p)
+        if Double(lm.maxX) > 0 && Double(lm.minX) < w, let img = PlaceArt.image(prefix + "_landmark") {
+            ctx.draw(Image(uiImage: img), in: lm)
+        }
+        if let near = PlaceArt.image(prefix + "_near") {
+            let nh = nearHeight * h, nw = nh * 1.5
+            let x = nearX0 * w - s * nearSpeed * w
+            let top = (Place.ground + 0.02) * h - nh * nearGroundRow / 1024
+            if x + nw > 0 { ctx.draw(Image(uiImage: near), in: CGRect(x: x, y: top, width: nw, height: nh)) }
         }
     }
 }

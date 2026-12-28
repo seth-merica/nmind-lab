@@ -42,6 +42,6 @@ jobs:
           echo "app: $app"
           ls -la "$app" | head -40
           test -f "$app/HeartMesh.bin" && echo "HeartMesh.bin is in the app"
-          for f in bigsur_sky bigsur_far bigsur_far_more bigsur_bridge bigsur_near stpete_sky stpete_skyline stpete_pier samui_sky samui_sea samui_islands samui_landmark samui_beach rio_sky rio_sea rio_far rio_landmark rio_beach; do
+          for f in bigsur_sky bigsur_far bigsur_far_more bigsur_bridge bigsur_near stpete_sky stpete_skyline stpete_pier samui_sky samui_sea samui_islands samui_landmark samui_beach rio_sky rio_sea rio_far rio_landmark rio_beach manila_sky manila_sea manila_far manila_landmark manila_near; do
             test -f "$app/$f.png" && echo "$f.png is in the app"
           done

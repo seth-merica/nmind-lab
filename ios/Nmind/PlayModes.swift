@@ -153,7 +153,7 @@ final class PlayScene {
     private var guideY = -1.0
     static let callOrder = [2, 5, 0, 7, 3, 6, 1, 4]
     // Golden Hour's lead balloon
-    private var leadX = 0.62, leadY = 0.4, near = false
+    private var leadX = 0.62, leadY = 0.4, near = false, leadDrop = 0.0
     // Sea Breeze: the breeze pushing the balloon, -1 to 1
     private var breeze = 0.0
 
@@ -182,7 +182,7 @@ final class PlayScene {
         spawnedOrbs = 0; readingTime = 0
         melt = 0; starsLit = []; dwell = 0; dark = 0
         energy = 0; energyShown = 0; centerLit = 0; callIdx = 0; callFill = 0; guideY = -1
-        leadX = 0.62; leadY = 0.4; near = false; breeze = 0
+        leadX = 0.62; leadY = 0.4; near = false; breeze = 0; leadDrop = 0
         beads = 0; petalsOpen = 0; petalProg = 0; motesIn = 0; waves = []; nextWave = 2; twinA = 0
         things = []
         charge = 0; size = 0; sizeShown = 0; restUntil = 0; burstAt = -100; sparks = []
@@ -773,6 +773,10 @@ final class PlayScene {
         if lv.game == .follow {
             leadX = 0.60 + 0.14 * sin(aloftTime * 0.16)
             leadY = 0.40 + 0.13 * sin(aloftTime * 0.23 + 0.7) + 0.04 * sin(aloftTime * 0.61)
+            // the lead balloon flies over a sacred landmark too, never in front of it
+            let leadTop = statueZone.map { Double($0.minY) - 2.0 * R / h - 0.01 } ?? 1
+            leadDrop += (max(0, leadY - leadTop) - leadDrop) * min(1, dt / 0.6)
+            leadY -= leadDrop
             near = hypot(leadX * w - bx, leadY * h - by) < 2.4 * R
             if near && reading { r.followSeconds += dt }
         }
