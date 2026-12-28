@@ -1488,25 +1488,14 @@ final class PlayScene {
     }
 
     private func treeBack(_ ctx: inout GraphicsContext, size: CGSize) {
-        let w = Double(size.width), h = Double(size.height)
-        // a soft glow behind the crown, and a misty ground the tree stands on
-        ctx.fill(Path(CGRect(origin: .zero, size: size)),
-                 with: .radialGradient(Gradient(colors: [Color(red: 0.30, green: 0.18, blue: 0.32).opacity(0.55), .clear]),
-                                       center: CGPoint(x: w / 2, y: PlayScene.crownY * h), startRadius: 0, endRadius: h * 0.45))
-        let gy = 0.86 * h
-        ctx.fill(Path(CGRect(x: 0, y: gy - 0.02 * h, width: w, height: h - gy + 0.02 * h)),
-                 with: .linearGradient(Gradient(colors: [Color(red: 0.08, green: 0.08, blue: 0.11).opacity(0), Color(red: 0.06, green: 0.07, blue: 0.09).opacity(0.95)]),
-                                       startPoint: CGPoint(x: 0, y: gy - 0.02 * h), endPoint: CGPoint(x: 0, y: gy + 0.05 * h)))
-        ctx.fill(Path(ellipseIn: CGRect(x: w * 0.1, y: gy - 0.012 * h, width: w * 0.8, height: 0.03 * h)),
-                 with: .radialGradient(Gradient(colors: [Color(red: 0.35, green: 0.30, blue: 0.42).opacity(0.35), .clear]),
-                                       center: CGPoint(x: w / 2, y: gy), startRadius: 0, endRadius: w * 0.4))
+        FractalTree.drawSetting(&ctx, size: size, t: t)
     }
 
     private func treeFront(_ ctx: inout GraphicsContext, size: CGSize, live: Live, run: LevelRun?) {
         let w = Double(size.width), h = Double(size.height), m = min(w, h)
         let game = run?.level.game ?? .seedling
         treeOrigin = CGPoint(x: w / 2, y: 0.86 * h)
-        treeScale = 0.135 * h * pow(0.74 / tree.style.ratio, 0.6)
+        treeScale = 0.17 * h * pow(0.74 / tree.style.ratio, 0.6)
         let full = Double(tree.style.depth + 1)
         var look = TreeLook(grow: treeGrowShown, wind: treeWind)
         switch game {
@@ -1531,7 +1520,7 @@ final class PlayScene {
         default:
             look.leafAmount = cl(treeGrowShown - (full - 1))
         }
-        tree.draw(&ctx, origin: treeOrigin, scale: treeScale, look: look, t: t)
+        tree.draw(&ctx, origin: treeOrigin, scale: treeScale, bounds: size, look: look, t: t)
 
         // First Blossoms: the buds, closed and glowing until you open them
         if game == .blossom {
