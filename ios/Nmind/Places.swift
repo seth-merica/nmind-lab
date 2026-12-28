@@ -124,14 +124,17 @@ enum Place: String, CaseIterable {
                 ctx.stroke(b, with: .color(rgb(0.15, 0.15, 0.2, 0.45)), lineWidth: 1.1)
             }
         }
+        let painted = self == .bigSur && PlaceArt.has("bigsur_sky")
         // haze where the land meets the sky
+        if !painted {
         let hazeC = skyStops.last?.0 ?? .white
         ctx.fill(Path(CGRect(x: 0, y: (Place.horizon - 0.08) * h, width: w, height: 0.14 * h)),
                  with: .linearGradient(Gradient(colors: [hazeC.opacity(0), hazeC.opacity(night ? 0.10 : 0.22), hazeC.opacity(0)]),
                                        startPoint: CGPoint(x: 0, y: (Place.horizon - 0.08) * h), endPoint: CGPoint(x: 0, y: (Place.horizon + 0.06) * h)))
+        }
         // the near layer: grasses and wildflowers on land, foam lines on water
         let landy = self == .bigSur || self == .cappadocia || self == .grandCanyon
-        for i in 0..<26 {
+        for i in 0..<(painted ? 0 : 26) {
             let seed = Double(i)
             let x = loopX(frac(seed * 0.618 + 0.05) * 1.4, scroll, 0.55, 1.4, w)
             let y = (0.90 + 0.09 * frac(seed * 0.4142)) * h
@@ -275,30 +278,24 @@ enum Place: String, CaseIterable {
         }
     }
 
-    /// Big Sur from painted layers: the sky fills the screen; the far coast, the bridge headland
-    /// and the near clifftop are see-through strips laid over it, each sliding at its own pace.
-    /// The far and near strips repeat, every other copy mirrored so the seams match; the bridge
-    /// passes once.
+    /// Big Sur from painted layers: the sky fills the screen, and the far coast, the bridge
+    /// headland and the near meadow are see-through strips over it, each sliding at its own pace.
+    /// The far coast flows into mountains that carry on as you fly; the meadow repeats without a
+    /// seam; the bridge passes once. Nothing repeats as a mirror image.
     private func paintedBigSur(_ ctx: inout GraphicsContext, w: Double, h: Double, s: Double, t: Double) {
         if let sky = PlaceArt.image("bigsur_sky") {
             PlaceArt.fill(&ctx, sky, in: CGRect(x: 0, y: 0, width: w, height: h))
         }
-        for i in 0..<4 {
-            let seed = Double(i)
-            let x = (pmod(frac(seed * 0.381966 + 0.2) * 1.8 - s * 0.05 - t * 0.004, 1.8) - 0.3) * w
-            let y = (0.08 + 0.30 * frac(seed * 0.5698 + 0.13)) * h
-            cloud(&ctx, x: x, y: y, s: (0.7 + 0.6 * frac(seed * 0.91)) * min(w, h) / 420, alpha: 0.35)
-        }
-        if let far = PlaceArt.image("bigsur_far") {
-            PlaceArt.strip(&ctx, far, bottom: 0.76 * h, height: 0.26 * h, offset: s * 0.03 * w, w: w)
+        if let far = PlaceArt.image("bigsur_far"), let more = PlaceArt.image("bigsur_far_more") {
+            PlaceArt.strip(&ctx, lead: far, then: more, bottom: 0.86 * h, height: 0.40 * h, offset: s * 0.015 * w, w: w)
         }
         if let mid = PlaceArt.image("bigsur_bridge") {
-            let hh = 0.32 * h, ww = hh * Double(mid.size.width / max(1, mid.size.height))
+            let hh = 0.38 * h, ww = hh * Double(mid.size.width / max(1, mid.size.height))
             let x = 0.5 * w - ww * 0.55 - s * 0.10 * w
-            if x + ww > 0 { ctx.draw(Image(uiImage: mid), in: CGRect(x: x, y: 0.85 * h - hh, width: ww, height: hh)) }
+            if x + ww > 0 { ctx.draw(Image(uiImage: mid), in: CGRect(x: x, y: 0.90 * h - hh, width: ww, height: hh)) }
         }
         if let near = PlaceArt.image("bigsur_near") {
-            PlaceArt.strip(&ctx, near, bottom: 1.01 * h, height: 0.30 * h, offset: s * 0.25 * w, w: w)
+            PlaceArt.strip(&ctx, lead: nil, then: near, bottom: 1.01 * h, height: 0.27 * h, offset: s * 0.25 * w, w: w)
         }
     }
 
@@ -677,26 +674,22 @@ enum PlaceArt {
         ctx.draw(Image(uiImage: img), in: d)
     }
 
-    /// A strip that slides left as you fly and repeats, every other copy mirrored.
-    static func strip(_ ctx: inout GraphicsContext, _ img: UIImage, bottom: Double, height: Double, offset: Double, w: Double) {
-        let tw = height * Double(img.size.width / max(1, img.size.height))
+    /// A strip that slides left as you fly: `lead` once (if given), then `then` repeating. Each
+    /// image is made to join its neighbour without a seam, so no copy is mirrored.
+    static func strip(_ ctx: inout GraphicsContext, lead: UIImage?, then tile: UIImage, bottom: Double, height: Double, offset: Double, w: Double) {
+        let tw = height * Double(tile.size.width / max(1, tile.size.height))
         guard tw > 1 else { return }
-        let start = -offset.truncatingRemainder(dividingBy: 2 * tw)
-        var x = start - 2 * tw
-        var k = 0
-        let im = Image(uiImage: img)
+        var x = -offset
+        if let l = lead {
+            let lw = height * Double(l.size.width / max(1, l.size.height))
+            if x + lw > 0 && x < w { ctx.draw(Image(uiImage: l), in: CGRect(x: x, y: bottom - height, width: lw + 0.5, height: height)) }
+            x += lw
+        }
+        if x < -tw { x += floor(-x / tw - 1) * tw }
+        let im = Image(uiImage: tile)
         while x < w {
-            if x + tw > 0 {
-                if k % 2 == 0 {
-                    ctx.draw(im, in: CGRect(x: x, y: bottom - height, width: tw, height: height))
-                } else {
-                    var g = ctx
-                    g.translateBy(x: x + tw, y: 0)
-                    g.scaleBy(x: -1, y: 1)
-                    g.draw(im, in: CGRect(x: 0, y: bottom - height, width: tw, height: height))
-                }
-            }
-            x += tw; k += 1
+            if x + tw > 0 { ctx.draw(im, in: CGRect(x: x, y: bottom - height, width: tw + 0.5, height: height)) }
+            x += tw
         }
     }
 }

@@ -2,6 +2,8 @@ import SceneKit
 import simd
 import SwiftUI
 import UIKit
+import Metal
+import CoreImage
 
 // The 3D layer: a real 3D heart center (Ember) and a real 3D balloon (Big Sur), lit by real lights
 // and drawn by SceneKit over the 2D scene. The 2D scene still runs the game: each frame it hands
@@ -51,17 +53,18 @@ final class Scene3D: NSObject, SCNSceneRendererDelegate {
                                                   mid: UIColor(red: 0.90, green: 0.92, blue: 0.96, alpha: 1),
                                                   bottom: UIColor(red: 0.75, green: 0.62, blue: 0.48, alpha: 1))
 
-    // heart: a translucent shell round an inner heart of light, a glow at the core, two rings
-    // of light circling it, and eight petals lit from within
-    private let heart = SCNNode()
-    private let shell = SCNNode(), innerHeart = SCNNode()
+    // heart: points of light that gather into a rounded heart, a lotus of light that opens
+    // beneath it, and a glow at its center that tightens as focus deepens
+    private let heart = SCNNode(), heartBody = SCNNode()
+    private let pointsNode = SCNNode(), halo = SCNNode()
+    private let pointMaterial = SCNMaterial()
+    private var pointBuffer: MTLBuffer?
+    private var heartPoints = HeartPoints(heart: [], cloud: [], phase: [], colors: [])
+    private var gather = 0.0, lastTime = 0.0
     private let lotus = SCNNode()
-    private var petals: [SCNNode] = []
+    private var lotusLifts: [(SCNNode, Int)] = []
+    private var petalMaterials: [SCNMaterial] = []
     private let glow = SCNNode()
-    private let ringA = SCNNode(), ringB = SCNNode()
-    private let innerLight = SCNNode()
-    private let innerMaterial = SCNMaterial()
-    private let petalMaterial = SCNMaterial()
 
     // balloon
     private let balloon = SCNNode()
@@ -126,98 +129,98 @@ final class Scene3D: NSObject, SCNSceneRendererDelegate {
 
     private func buildHeart() {
         scene.rootNode.addChildNode(heart)
-        if let g = Scene3D.heartMesh {
-            // the inner heart: smaller, lit from inside, its light gathering to the middle as focus deepens
-            let gi = g.copy() as! SCNGeometry
-            innerMaterial.lightingModel = .physicallyBased
-            innerMaterial.diffuse.contents = UIColor(red: 0.35, green: 0.05, blue: 0.12, alpha: 1)
-            innerMaterial.roughness.contents = 0.6
-            innerMaterial.metalness.contents = 0.0
-            innerMaterial.shaderModifiers = [.surface: Scene3D.innerSurface]
-            innerMaterial.setValue(0.0, forKey: "u_depth")
-            gi.materials = [innerMaterial]
-            innerHeart.geometry = gi
-            innerHeart.scale = SCNVector3(0.62, 0.62, 0.62)
-            innerHeart.renderingOrder = 1
-            heart.addChildNode(innerHeart)
+        heart.addChildNode(heartBody)
 
-            // the shell: translucent rose, clear in the middle and denser toward its edges, with one
-            // broad, soft highlight
-            let gs = g.copy() as! SCNGeometry
-            let sm = SCNMaterial()
-            sm.lightingModel = .physicallyBased
-            sm.diffuse.contents = UIColor(red: 0.90, green: 0.28, blue: 0.42, alpha: 1)
-            sm.roughness.contents = 0.5
-            sm.metalness.contents = 0.0
-            sm.blendMode = .alpha
-            sm.writesToDepthBuffer = false
-            sm.shaderModifiers = [.fragment: Scene3D.shellFragment]
-            gs.materials = [sm]
-            shell.geometry = gs
-            shell.renderingOrder = 8
-            heart.addChildNode(shell)
+        // a soft heart-shaped glow behind the points, which fills in as they gather
+        let hp = SCNPlane(width: 2.9, height: 2.9)
+        let hm = SCNMaterial()
+        hm.lightingModel = .constant
+        hm.diffuse.contents = Scene3D.heartHaloImage()
+        hm.blendMode = .add
+        hm.writesToDepthBuffer = false
+        hm.readsFromDepthBuffer = false
+        hp.materials = [hm]
+        halo.geometry = hp
+        halo.position = SCNVector3(0, -0.02, -0.7)
+        halo.renderingOrder = 2
+        heartBody.addChildNode(halo)
+
+        // the heart itself: thousands of points of light that drift as a loose cloud when you're
+        // light and gather into a rounded heart as you go deeper
+        let pts = HeartPoints.make(count: HeartPoints.count)
+        heartPoints = pts
+        if let dev = MTLCreateSystemDefaultDevice(),
+           let buf = dev.makeBuffer(length: pts.heart.count * MemoryLayout<SIMD3<Float>>.stride, options: .storageModeShared) {
+            pointBuffer = buf
+            let src = SCNGeometrySource(buffer: buf, vertexFormat: .float3, semantic: .vertex, vertexCount: pts.heart.count,
+                                        dataOffset: 0, dataStride: MemoryLayout<SIMD3<Float>>.stride)
+            let colors = SCNGeometrySource(data: Data(bytes: pts.colors, count: pts.colors.count * MemoryLayout<SIMD4<Float>>.stride),
+                                           semantic: .color, vectorCount: pts.colors.count, usesFloatComponents: true,
+                                           componentsPerVector: 4, bytesPerComponent: 4, dataOffset: 0,
+                                           dataStride: MemoryLayout<SIMD4<Float>>.stride)
+            let idx = (0..<Int32(pts.heart.count)).map { $0 }
+            let el = SCNGeometryElement(indices: idx, primitiveType: .point)
+            el.pointSize = 0.024
+            el.minimumPointScreenSpaceRadius = 0.9
+            el.maximumPointScreenSpaceRadius = 3.2
+            let geo = SCNGeometry(sources: [src, colors], elements: [el])
+            pointMaterial.lightingModel = .constant
+            pointMaterial.diffuse.contents = UIColor.white
+            pointMaterial.blendMode = .add
+            pointMaterial.writesToDepthBuffer = false
+            pointMaterial.readsFromDepthBuffer = false
+            geo.materials = [pointMaterial]
+            pointsNode.geometry = geo
+            pointsNode.renderingOrder = 6
+            heartBody.addChildNode(pointsNode)
         }
 
-        // the lotus: eight rounded petals, tilted back behind the heart
-        lotus.eulerAngles.x = -0.55
-        lotus.position = SCNVector3(0, -0.02, -0.75)
+        // the lotus of light: ten emerald petals outside and five rose-gold petals inside, closed
+        // like a bud when you're light, opening wide as you go deeper. They're light, not
+        // solid: bright at their edges and veins and almost clear between.
+        lotus.position = SCNVector3(0, -1.0, -0.05)
         heart.addChildNode(lotus)
-        petalMaterial.lightingModel = .physicallyBased
-        petalMaterial.diffuse.contents = Scene3D.ramp([UIColor(red: 0.45, green: 0.92, blue: 0.70, alpha: 1), UIColor(red: 0.12, green: 0.55, blue: 0.45, alpha: 1)])
-        petalMaterial.emission.contents = Scene3D.ramp([UIColor(red: 1, green: 0.88, blue: 0.65, alpha: 1), UIColor(red: 0.2, green: 0.15, blue: 0.08, alpha: 1), .black])
-        petalMaterial.emission.intensity = 0.4
-        petalMaterial.roughness.contents = 0.5
-        petalMaterial.isDoubleSided = true
-        petalMaterial.transparency = 0.82
-        petalMaterial.shaderModifiers = [.surface: Scene3D.petalSurface]
-        let geo = Scene3D.petalGeometry(width: 0.50)
-        geo.materials = [petalMaterial]
-        for k in 0..<8 {
-            let pivot = SCNNode()
-            pivot.eulerAngles.z = Float(Double(k) / 8 * 2 * Double.pi + Double.pi / 2)
-            let p = SCNNode(geometry: geo)
-            pivot.addChildNode(p)
-            lotus.addChildNode(pivot)
-            petals.append(p)
-        }
-
-        // two thin rings of light circling the heart, tilted, slowly turning
-        for (node, r, color) in [(ringA, 1.32, UIColor(red: 0.65, green: 1.0, blue: 0.85, alpha: 1)),
-                                 (ringB, 1.22, UIColor(red: 1.0, green: 0.85, blue: 0.75, alpha: 1))] {
-            let torus = SCNTorus(ringRadius: CGFloat(r), pipeRadius: 0.012)
-            torus.ringSegmentCount = 96
-            torus.pipeSegmentCount = 8
+        let outerImg = Scene3D.petalLightImage(base: UIColor(red: 1.0, green: 0.86, blue: 0.55, alpha: 1),
+                                              tip: UIColor(red: 0.30, green: 0.95, blue: 0.72, alpha: 1))
+        let innerImg = Scene3D.petalLightImage(base: UIColor(red: 1.0, green: 0.86, blue: 0.60, alpha: 1),
+                                              tip: UIColor(red: 1.0, green: 0.52, blue: 0.62, alpha: 1))
+        for (ring, n, L, Wd, off) in [(0, 10, 1.45, 0.50, 0.0), (1, 5, 1.10, 0.48, Double.pi / 5)] {
+            let geo = Scene3D.lotusPetal(length: L, width: Wd, cup: 0.26)
             let m = SCNMaterial()
             m.lightingModel = .constant
-            m.diffuse.contents = color
+            m.diffuse.contents = ring == 0 ? outerImg : innerImg
             m.blendMode = .add
+            m.isDoubleSided = true
             m.writesToDepthBuffer = false
-            torus.materials = [m]
-            node.geometry = torus
-            node.renderingOrder = 9
-            heart.addChildNode(node)
+            m.readsFromDepthBuffer = false
+            geo.materials = [m]
+            petalMaterials.append(m)
+            for k in 0..<n {
+                let turn = SCNNode()
+                turn.eulerAngles.y = Float(Double(k) / Double(n) * 2 * Double.pi + off)
+                let lift = SCNNode()
+                let p = SCNNode(geometry: geo)
+                p.renderingOrder = 4 + ring
+                lift.addChildNode(p)
+                turn.addChildNode(lift)
+                lotus.addChildNode(turn)
+                lotusLifts.append((lift, ring))
+            }
         }
 
-        // the glow at the core: wide and soft when you're light, tight and bright when you're deep
+        // the glow at the heart's center: wide and soft when you're light, tight and bright when deep
         let plane = SCNPlane(width: 1, height: 1)
         let gm = SCNMaterial()
         gm.lightingModel = .constant
-        gm.diffuse.contents = Scene3D.radialImage(UIColor(red: 1, green: 0.88, blue: 0.65, alpha: 1))
+        gm.diffuse.contents = Scene3D.radialImage(UIColor(red: 1, green: 0.90, blue: 0.72, alpha: 1))
         gm.blendMode = .add
         gm.writesToDepthBuffer = false
         gm.readsFromDepthBuffer = false
         plane.materials = [gm]
         glow.geometry = plane
         glow.renderingOrder = 10
-        glow.position = SCNVector3(0, 0.05, 0.8)
-        heart.addChildNode(glow)
-
-        // a warm light inside, which lights the petals from within
-        innerLight.light = SCNLight()
-        innerLight.light!.type = .omni
-        innerLight.light!.color = UIColor(red: 1, green: 0.8, blue: 0.6, alpha: 1)
-        innerLight.position = SCNVector3(0, 0, -0.3)
-        heart.addChildNode(innerLight)
+        glow.position = SCNVector3(0, 0.05, 0.6)
+        heartBody.addChildNode(glow)
     }
 
     // MARK: building the balloon
@@ -337,37 +340,54 @@ final class Scene3D: NSObject, SCNSceneRendererDelegate {
         if bs.on { setLook(balloon: true) } else if hs.on { setLook(balloon: false) }
 
         heart.isHidden = !hs.on || hs.appear < 0.01 || hs.r < 1
+        let dt = min(0.1, max(0, time - lastTime)); lastTime = time
         if !heart.isHidden {
             let d = hs.depth
+            // the points gather a little behind your focus, so the heart forms and loosens softly
+            gather += (d - gather) * min(1, dt / 0.6)
+            let g = Float(gather)
             heart.position = world(hs.x, hs.y)
             let s = Float(hs.r)
             heart.scale = SCNVector3(s, s, s)
             heart.opacity = CGFloat(hs.appear)
-            // a slow turn, so it reads as a solid thing, and a soft beat
-            let turn = SCNVector3(0.12, Float(0.25 + 0.2 * sin(time * 0.35)), 0)
+            heart.eulerAngles.x = 0.22
+            // a slow turn so it reads as a solid shape in space, and a soft beat
+            heartBody.eulerAngles.y = Float(0.28 * sin(time * 0.3))
             let beat = Float(1 + 0.035 * hs.pulse)
-            shell.eulerAngles = turn
-            shell.scale = SCNVector3(beat, beat, beat)
-            innerHeart.eulerAngles = turn
-            let ib = 0.62 * Float(1 + 0.05 * hs.pulse)
-            innerHeart.scale = SCNVector3(ib, ib, ib)
-            innerMaterial.setValue(d, forKey: "u_depth")
-            for (i, p) in petals.enumerated() {
-                let o = hs.open[i % 8]
-                p.scale = SCNVector3(Float(1.15 + 0.45 * o), 1, 1)
+            heartBody.scale = SCNVector3(beat, beat, beat)
+            if let buf = pointBuffer {
+                let n = heartPoints.heart.count
+                let out = buf.contents().bindMemory(to: SIMD3<Float>.self, capacity: n)
+                let loose = 0.03 * (1 + 2 * (1 - g))
+                let t = Float(time)
+                heartPoints.heart.withUnsafeBufferPointer { H in
+                    heartPoints.cloud.withUnsafeBufferPointer { C in
+                        heartPoints.phase.withUnsafeBufferPointer { P in
+                            for i in 0..<n {
+                                let ph = P[i]
+                                let a = t * (0.3 + 0.2 * ph) + ph * 6.283
+                                var q = H[i] * g + C[i] * (1 - g)
+                                q.x += cos(a) * loose
+                                q.z += sin(a) * loose
+                                q.y += sin(t * 0.7 + ph * 12) * 0.02
+                                out[i] = q
+                            }
+                        }
+                    }
+                }
             }
-            lotus.eulerAngles.z = Float(time * 0.05)
-            petalMaterial.emission.intensity = CGFloat(0.3 + 1.0 * d)
-            ringA.eulerAngles = SCNVector3(1.15, 0.35, Float(time * 0.3))
-            ringB.eulerAngles = SCNVector3(1.25, -0.55, Float(-time * 0.2))
-            ringA.opacity = CGFloat(0.35 + 0.6 * d)
-            ringB.opacity = CGFloat(0.28 + 0.55 * d)
-            let gs = Float(2.2 - 1.4 * d)
+            pointMaterial.diffuse.intensity = CGFloat(0.55 + 0.75 * gather)
+            halo.opacity = CGFloat(0.06 + 0.5 * gather) * CGFloat(0.9 + 0.1 * hs.pulse)
+            // the lotus opens as you go deeper: the outer petals from a closed bud to nearly flat
+            for (lift, ring) in lotusLifts {
+                let e = ring == 0 ? 1.30 + (0.42 - 1.30) * gather : 1.45 + (0.80 - 1.45) * gather
+                lift.eulerAngles.z = Float(e)
+            }
+            lotus.eulerAngles.y = Float(time * 0.04)
+            for m in petalMaterials { m.diffuse.intensity = CGFloat(0.35 + 0.55 * gather) }
+            let gs = Float(2.4 - 1.7 * gather)
             glow.scale = SCNVector3(gs, gs, 1)
-            glow.opacity = CGFloat(0.15 + 0.8 * d) * CGFloat(0.9 + 0.1 * hs.pulse)
-            innerLight.light?.intensity = CGFloat(150 + 1800 * d)
-            innerLight.light?.attenuationStartDistance = CGFloat(hs.r * 0.5)
-            innerLight.light?.attenuationEndDistance = CGFloat(hs.r * 3.5)
+            glow.opacity = CGFloat(0.12 + 0.9 * gather) * CGFloat(0.9 + 0.1 * hs.pulse)
         }
 
         balloon.isHidden = !bs.on || bs.appear < 0.01 || bs.R < 1
@@ -413,22 +433,6 @@ final class Scene3D: NSObject, SCNSceneRendererDelegate {
         let el = SCNGeometryElement(data: data.subdata(in: iStart..<(iStart + iBytes)), primitiveType: .triangles,
                                     primitiveCount: nf, bytesPerIndex: 4)
         return SCNGeometry(sources: [pos, nor], elements: [el])
-    }
-
-    /// One petal of unit length along +x, with a soft rounded tip, cupped toward the viewer.
-    private static func petalGeometry(width W: Double, nu: Int = 34, nv: Int = 17) -> SCNGeometry {
-        var grid: [SIMD3<Float>] = [], uvs: [CGPoint] = []
-        for i in 0..<nu {
-            let u = Double(i) / Double(nu - 1)
-            let half = W * pow(sin(Double.pi * u), 0.5) * (1 - 0.18 * u)
-            for j in 0..<nv {
-                let v = -1 + 2 * Double(j) / Double(nv - 1)
-                let z = 0.30 * u * u + 0.20 * (1 - v * v) * sin(Double.pi * u)
-                grid.append(SIMD3<Float>(Float(u), Float(half * v), Float(z)))
-                uvs.append(CGPoint(x: u, y: (v + 1) / 2))
-            }
-        }
-        return gridGeometry(grid, uvs: uvs, rows: nu, cols: nv, wrap: false, facing: SIMD3<Float>(0, 0, 1))
     }
 
     /// The envelope's outline, unit radius, top at y = 1, mouth at y = -1.12: a round crown that
@@ -506,7 +510,88 @@ final class Scene3D: NSObject, SCNSceneRendererDelegate {
                            elements: [SCNGeometryElement(indices: idx, primitiveType: .triangles)])
     }
 
+    /// One lotus petal, lying along +x from its base with a rounded tip, its width along z and
+    /// cupped upward. Tilting it up about z raises it from flat to closed.
+    private static func lotusPetal(length L: Double, width W: Double, cup: Double, nu: Int = 30, nv: Int = 15) -> SCNGeometry {
+        var grid: [SIMD3<Float>] = [], uvs: [CGPoint] = []
+        for i in 0..<nu {
+            let u = Double(i) / Double(nu - 1)
+            let half = W * pow(sin(Double.pi * u), 0.5) * (1 - 0.18 * u)
+            for j in 0..<nv {
+                let v = -1 + 2 * Double(j) / Double(nv - 1)
+                let up = cup * (1 - v * v) * sin(Double.pi * u)
+                grid.append(SIMD3<Float>(Float(L * u), Float(up), Float(half * v)))
+                uvs.append(CGPoint(x: u, y: (v + 1) / 2))
+            }
+        }
+        return gridGeometry(grid, uvs: uvs, rows: nu, cols: nv, wrap: false, facing: SIMD3<Float>(0, 1, 0))
+    }
+
     // MARK: images made in code
+
+    /// A petal made of light: bright along its edge and its middle vein, warm where it meets the
+    /// heart, nearly clear between, fading at the tip. u runs along the petal, v across it.
+    private static func petalLightImage(base: UIColor, tip: UIColor) -> UIImage {
+        let w = 256, h = 128
+        var px = [UInt8](repeating: 0, count: w * h * 4)
+        var br: CGFloat = 0, bg: CGFloat = 0, bb: CGFloat = 0, tr: CGFloat = 0, tg: CGFloat = 0, tb: CGFloat = 0, a: CGFloat = 0
+        base.getRed(&br, green: &bg, blue: &bb, alpha: &a)
+        tip.getRed(&tr, green: &tg, blue: &tb, alpha: &a)
+        for y in 0..<h {
+            let v = -1 + 2 * Double(y) / Double(h - 1)
+            for x in 0..<w {
+                let u = Double(x) / Double(w - 1)
+                let rim = pow(max(0, (abs(v) - 0.70) / 0.30), 1.5)
+                let vein = exp(-pow(v / 0.05, 2)) * 0.30 * (1 - u)
+                let warm = exp(-u * 4.0) * 0.35
+                let fadeTip = max(0, min(1, (1 - u) / 0.15))
+                let body = 0.06
+                let k = min(1.0, (body + 0.95 * rim + vein + warm) * fadeTip)
+                let r = Double(br) * (1 - u) + Double(tr) * u
+                let g = Double(bg) * (1 - u) + Double(tg) * u
+                let b = Double(bb) * (1 - u) + Double(tb) * u
+                let i = (y * w + x) * 4
+                px[i] = UInt8(min(255, r * k * 255)); px[i + 1] = UInt8(min(255, g * k * 255))
+                px[i + 2] = UInt8(min(255, b * k * 255)); px[i + 3] = 255
+            }
+        }
+        let cs = CGColorSpaceCreateDeviceRGB()
+        let provider = CGDataProvider(data: Data(px) as CFData)!
+        let cg = CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: w * 4, space: cs,
+                         bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue), provider: provider,
+                         decode: nil, shouldInterpolate: true, intent: .defaultIntent)!
+        return UIImage(cgImage: cg)
+    }
+
+    /// A soft, blurred rose heart, the glow that fills in behind the points as they gather.
+    private static func heartHaloImage() -> UIImage {
+        let size = CGSize(width: 256, height: 256)
+        let sharp = UIGraphicsImageRenderer(size: size).image { ctx in
+            UIColor.black.setFill(); ctx.fill(CGRect(origin: .zero, size: size))
+            let path = UIBezierPath()
+            let outline = HeartPoints.outline(steps: 240)
+            for (i, p) in outline.enumerated() {
+                let q = CGPoint(x: 128 + Double(p.x) * 78, y: 132 - Double(p.y) * 78)
+                if i == 0 { path.move(to: q) } else { path.addLine(to: q) }
+            }
+            path.close()
+            UIColor(red: 0.85, green: 0.30, blue: 0.42, alpha: 1).setFill()
+            path.fill()
+            let c = ctx.cgContext
+            let grad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                                  colors: [UIColor(red: 1, green: 0.82, blue: 0.62, alpha: 1).cgColor, UIColor(red: 1, green: 0.82, blue: 0.62, alpha: 0).cgColor] as CFArray,
+                                  locations: [0, 1])!
+            c.saveGState(); path.addClip()
+            c.drawRadialGradient(grad, startCenter: CGPoint(x: 128, y: 124), startRadius: 0, endCenter: CGPoint(x: 128, y: 124), endRadius: 70, options: [])
+            c.restoreGState()
+        }
+        guard let ci = CIImage(image: sharp),
+              let f = CIFilter(name: "CIGaussianBlur", parameters: [kCIInputImageKey: ci, kCIInputRadiusKey: 14]),
+              let out = f.outputImage,
+              let cg = CIContext().createCGImage(out, from: ci.extent) else { return sharp }
+        return UIImage(cgImage: cg)
+    }
+
 
     private static func ramp(_ colors: [UIColor], vertical: Bool = false) -> UIImage {
         let size = vertical ? CGSize(width: 4, height: 256) : CGSize(width: 256, height: 4)
@@ -596,37 +681,6 @@ final class Scene3D: NSObject, SCNSceneRendererDelegate {
             ctx.cgContext.drawLinearGradient(grad, start: .zero, end: CGPoint(x: 0, y: 256), options: [])
         }
     }
-
-    /// The inner heart's own light: rose at its edges, warm gold gathering to the middle, brighter
-    /// as focus deepens.
-    private static let innerSurface = """
-    #pragma arguments
-    float u_depth;
-    #pragma body
-    float ndv = saturate(dot(_surface.normal, _surface.view));
-    float3 rose = float3(0.95, 0.30, 0.40) * (0.25 + 0.55 * ndv) * (0.6 + 0.6 * u_depth);
-    float3 gold = float3(1.0, 0.80, 0.60) * pow(ndv, 4.0) * (0.35 + 1.4 * u_depth);
-    _surface.emission.rgb += rose + gold;
-    """
-
-    /// The shell: nearly clear where you look straight through it, denser and brighter toward its
-    /// edges, so the inner heart's light shows through.
-    private static let shellFragment = """
-    #pragma transparent
-    #pragma body
-    float ndv = saturate(dot(_surface.normal, _surface.view));
-    float fres = pow(1.0 - ndv, 2.0);
-    float a = clamp(0.12 + 0.70 * fres, 0.0, 0.9);
-    float3 rim = float3(1.0, 0.62, 0.70) * fres * 1.1;
-    _output.color = float4((_output.color.rgb * 0.55 + rim) * a, a);
-    """
-
-    /// Petals glow softly at their edges.
-    private static let petalSurface = """
-    #pragma body
-    float ndv = abs(dot(_surface.normal, _surface.view));
-    _surface.emission.rgb += pow(1.0 - ndv, 2.0) * float3(0.45, 0.95, 0.75) * 0.8;
-    """
 }
 
 /// The SceneKit view over the 2D scene. It's see-through and takes no touches.
@@ -653,4 +707,67 @@ struct Scene3DView: UIViewRepresentable {
     }
 
     func updateUIView(_ uiView: SCNView, context: Context) {}
+}
+
+/// The points that make Ember's heart: where each sits in the heart, where it drifts in the loose
+/// cloud, its own drift phase and its color, warm white near the middle and rose toward the edge.
+/// Made once, from a fixed seed, so the heart is the same every time.
+struct HeartPoints {
+    static let count = 5200
+    var heart: [SIMD3<Float>]
+    var cloud: [SIMD3<Float>]
+    var phase: [Float]
+    var colors: [SIMD4<Float>]
+
+    /// A rounded heart, unit size: the classic curve eased toward a circle, most at the bottom,
+    /// so it has no Valentine point.
+    static func outline(steps: Int) -> [SIMD2<Float>] {
+        (0..<steps).map { i in
+            let a = Double(i) / Double(steps) * 2 * Double.pi
+            let hx = pow(sin(a), 3)
+            let hy = (13 * cos(a) - 5 * cos(2 * a) - 2 * cos(3 * a) - cos(4 * a) + 2.5) / 16
+            let ox = sin(a) * 0.95, oy = cos(a) * 0.95 - 0.05
+            let w = 0.22 + 0.45 * pow(max(0, -hy), 1.2)
+            return SIMD2<Float>(Float(hx * (1 - w) + ox * w), Float(hy * (1 - w) + oy * w))
+        }
+    }
+
+    static func make(count n: Int) -> HeartPoints {
+        var rng = SeededRandom(42)
+        func gauss() -> Double {
+            let u1 = max(1e-9, rng.next()), u2 = rng.next()
+            return sqrt(-2 * log(u1)) * cos(2 * Double.pi * u2)
+        }
+        let line = outline(steps: 240)
+        let path = CGMutablePath()
+        for (i, p) in line.enumerated() {
+            let q = CGPoint(x: Double(p.x), y: Double(p.y))
+            if i == 0 { path.move(to: q) } else { path.addLine(to: q) }
+        }
+        path.closeSubpath()
+        var heart: [SIMD3<Float>] = [], cloud: [SIMD3<Float>] = [], phase: [Float] = [], colors: [SIMD4<Float>] = []
+        heart.reserveCapacity(n); cloud.reserveCapacity(n); phase.reserveCapacity(n); colors.reserveCapacity(n)
+        while heart.count < n {
+            let x = rng.r(-1.05, 1.05), y = rng.r(-1.05, 1.05)
+            guard path.contains(CGPoint(x: x, y: y)) else { continue }
+            // how far in from the outline, which sets how thick the heart is there
+            var d = 9.0
+            for k in stride(from: 0, to: line.count, by: 2) {
+                let dx = x - Double(line[k].x), dy = y - Double(line[k].y)
+                d = min(d, dx * dx + dy * dy)
+            }
+            let inward = min(1, sqrt(d) / 0.62)
+            let thick = 0.48 * sqrt(1 - pow(1 - inward, 2))
+            // most points sit near its surface, so it reads as a rounded, solid shape
+            let z = rng.next() < 0.62 ? (rng.next() < 0.5 ? -1.0 : 1.0) * thick * rng.r(0.85, 1.0) : rng.r(-1, 1) * thick
+            let h = SIMD3<Float>(Float(x), Float(y), Float(z))
+            let spread = Float(rng.r(0.2, 0.8))
+            let c = SIMD3<Float>(Float(gauss() * 0.55), Float(gauss() * 0.55), Float(gauss() * 0.33)) + h * spread
+            heart.append(h); cloud.append(c); phase.append(Float(rng.next()))
+            let warm = Float(max(0, 1 - Double(simd_length(h - SIMD3<Float>(0, 0.05, 0))) / 1.0))
+            let col = SIMD3<Float>(1.0, 0.86, 0.66) * warm + SIMD3<Float>(1.0, 0.40, 0.52) * (1 - warm)
+            colors.append(SIMD4<Float>(col.x * 0.55, col.y * 0.55, col.z * 0.55, 1))
+        }
+        return HeartPoints(heart: heart, cloud: cloud, phase: phase, colors: colors)
+    }
 }
