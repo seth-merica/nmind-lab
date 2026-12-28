@@ -97,7 +97,19 @@ enum Game: String {
     // Heartbeat
     case ember, waves, petals, gather, twin, breathe
     // Grove
-    case seedling, stillwind, blossom, seasons
+    case seedling, stillwind, blossom, seasons, roots
+
+    /// the Grove's tree for this game
+    var treeSpecies: TreeSpecies {
+        switch self {
+        case .seedling: return .redwood
+        case .stillwind: return .dragon
+        case .blossom: return .cherry
+        case .seasons: return .maple
+        case .roots: return .fig
+        default: return .cherry
+        }
+    }
 }
 
 enum Levels {
@@ -186,26 +198,30 @@ enum Levels {
 
         // Grove: the tree you shaped on the start screen
         Level(n: 26, chapter: 5, name: "Seedling", mode: .tree, minutes: 2, fill: 70, hold: 20, share: 0.75,
-              intro: "A seed in the ground. Your focus grows it into the tree you shaped, branch by branch, until it leafs out.",
+              intro: "A coast redwood seed in a Big Sur forest. Your focus grows it, limb by limb, toward the light through the fog.",
               key: "seedling", game: .seedling),
         Level(n: 27, chapter: 5, name: "Still Wind", mode: .tree, minutes: 2.5, fill: 100, hold: 30, share: 0.8,
-              intro: "Wind blows through the branches when your focus slips or you tense. Calm settles it until the tree stands still.",
+              intro: "A dragon blood tree on Socotra's high plateau. Wind blows through it when your focus slips or you tense. Calm settles it until it stands still.",
               key: "stillWind", game: .stillwind),
         Level(n: 28, chapter: 5, name: "First Blossoms", mode: .tree, minutes: 3, fill: 120, hold: 35, share: 0.8,
-              intro: "Buds glow one at a time along the branches. Look at each and hold calm until it opens.",
+              intro: "A cherry by a pond in Kyoto at dusk. Buds glow one at a time; look at each and hold calm until it opens, and the tree blooms a little more.",
               key: "firstBlossoms", game: .blossom),
         Level(n: 29, chapter: 5, name: "Four Seasons", mode: .tree, minutes: 4, fill: 160, hold: 50, share: 0.85,
-              intro: "Hold your focus and the tree moves through the year: blossom, full summer leaf, autumn color, winter snow, and spring again.",
+              intro: "A Japanese maple in a garden. Hold your focus and it moves through the year: new spring leaves, deep summer red, autumn fire, winter snow, and spring again.",
               key: "fourSeasons", game: .seasons),
 
+        Level(n: 30, chapter: 5, name: "Deep Roots", mode: .tree, minutes: 4, fill: 170, hold: 55, share: 0.85,
+              intro: "A Moreton Bay fig in a Sydney harbour park. Stay steady and its great roots spread across the ground, sending light up into the crown.",
+              key: "deepRoots", game: .roots),
+
         // The Void
-        Level(n: 30, chapter: 6, name: "Deep Field", mode: .tunnel, minutes: 5, fill: 240, hold: 75, share: 0.85,
+        Level(n: 31, chapter: 6, name: "Deep Field", mode: .tunnel, minutes: 5, fill: 240, hold: 75, share: 0.85,
               intro: "Comets cross the deep. Follow each one with your eyes and catch it before it's gone.", orbs: 8, world: 8,
               key: "deepField", game: .comets),
-        Level(n: 31, chapter: 6, name: "Quiet Mind", mode: .tunnel, minutes: 6, fill: 300, hold: 120, share: 0.85,
+        Level(n: 32, chapter: 6, name: "Quiet Mind", mode: .tunnel, minutes: 6, fill: 300, hold: 120, share: 0.85,
               intro: "No ring, no numbers. As your mind quiets, the light dims to a single point. Rest there until it's done.", hidden: true, world: 9,
               key: "quietMind", game: .fade),
-        Level(n: 32, chapter: 6, name: "The Void", mode: .tunnel, minutes: 8, fill: 400, hold: 150, share: 0.9,
+        Level(n: 33, chapter: 6, name: "The Void", mode: .tunnel, minutes: 8, fill: 400, hold: 150, share: 0.9,
               intro: "The finale. All the way in.", wander: 1.3, world: 12, key: "void", game: .finale),
     ]
 

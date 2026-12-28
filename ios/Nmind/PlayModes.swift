@@ -1402,21 +1402,23 @@ final class PlayScene {
 
     // MARK: tree (the Grove)
 
-    // The Grove grows the tree you shaped on the start screen. Seedling grows it with your focus;
-    // Still Wind blows harder when focus slips and settles when you're calm; First Blossoms asks
-    // you to look at each glowing bud and hold calm until it opens; Four Seasons moves the tree
-    // from spring through winter as you hold focus.
+    // The Grove: each game has its own tree in its own home, shaped by the player's settings.
+    // Seedling grows a coast redwood with your focus; Still Wind blows through a dragon blood
+    // tree when focus slips and settles when you're calm; First Blossoms asks you to look at each
+    // glowing bud on a cherry and hold calm until it opens; Four Seasons moves a Japanese maple
+    // through the year as you hold focus; Deep Roots spreads a fig's roots while you stay steady.
     private let tree = FractalTree(TreeStyle.load())
     private var treeT0 = 0.0, treeGrowShown = 0.0, treeWind = 0.4
     private var buds: [Int] = [], budsOpen = 0, budDwell = 0.0
     private struct Faller { var x, y, vx, vy, rot, vr: Double; let kind: Int; let color: Int; let born: Double }
     private var fallers: [Faller] = []
-    private var treeOrigin = CGPoint.zero, treeScale = 100.0
+    private var treeOrigin = CGPoint.zero
+    private var rootPulses: [Double] = [], nextPulse = 0.0
 
     private func resetTree(_ lv: Level, _ g: inout Engine.Guide) {
-        tree.update(TreeStyle.load())
+        tree.update(TreeStyle.load(), species: lv.game.treeSpecies)
         treeT0 = t; treeGrowShown = lv.game == .seedling ? 0.25 : 0; treeWind = tree.style.wind
-        budsOpen = 0; budDwell = 0; fallers = []
+        budsOpen = 0; budDwell = 0; fallers = []; rootPulses = []; nextPulse = t + 2
         // ten buds among the tips, spread across the crown
         var rng = SeededRandom(tree.style.seed &+ 99)
         var pool = tree.tips
@@ -1436,7 +1438,7 @@ final class PlayScene {
     private func stepTree(dt: Double, F: Double, reading: Bool, tense: Bool, run: LevelRun?, field: VoidField, sz: CGSize) {
         guard let r = run else { return }
         let game = r.level.game
-        let full = Double(tree.style.depth + 1)
+        let full = tree.fullGrow
         // growth: Seedling grows with your focus; the others grow on their own as the level opens
         let want = game == .seedling ? 0.25 + (full - 0.25) * (r.won ? 1 : r.progress) : full * (1 - pow(1 - min(1, (t - treeT0) / 5), 2))
         treeGrowShown += (want - treeGrowShown) * min(1, dt / (game == .seedling ? 0.8 : 0.2))
@@ -1468,6 +1470,13 @@ final class PlayScene {
             fallers[i].rot += fallers[i].vr * dt
         }
         fallers.removeAll { $0.y > Double(treeOrigin.y) + 20 || t - $0.born > 20 }
+        // Deep Roots: while you're steady and green, light runs in from the root tips and up the
+        // trunk into the crown, every few seconds
+        if game == .roots && !r.won && reading && F >= 0.6 && !tense && t >= nextPulse {
+            rootPulses.append(t)
+            nextPulse = t + 2.6
+        }
+        rootPulses.removeAll { t - $0 > 3.2 }
         // First Blossoms: look at the glowing bud and hold calm until it opens
         if game == .blossom && !r.won && budsOpen < buds.count && treeGrowShown > full - 0.3 {
             let b = buds[budsOpen]
@@ -1487,44 +1496,75 @@ final class PlayScene {
         }
     }
 
+    private var treeSeason = 1.0
+
     private func treeBack(_ ctx: inout GraphicsContext, size: CGSize) {
-        FractalTree.drawSetting(&ctx, size: size, t: t)
+        TreeSetting.draw(&ctx, size: size, t: t, species: tree.species, season: treeSeason)
     }
 
     private func treeFront(_ ctx: inout GraphicsContext, size: CGSize, live: Live, run: LevelRun?) {
         let w = Double(size.width), h = Double(size.height), m = min(w, h)
         let game = run?.level.game ?? .seedling
-        treeOrigin = CGPoint(x: w / 2, y: 0.86 * h)
-        treeScale = 0.17 * h * pow(0.74 / tree.style.ratio, 0.6)
-        let full = Double(tree.style.depth + 1)
+        treeOrigin = CGPoint(x: w / 2, y: tree.species.groundY * h)
+        let full = tree.fullGrow
         var look = TreeLook(grow: treeGrowShown, wind: treeWind)
+        let grownIn = cl(treeGrowShown - (full - 1))
         switch game {
         case .seedling:
-            look.leafAmount = cl(treeGrowShown - (full - 1))
+            // the redwood's sprays grow with its limbs
+            look.leafAmount = 1
         case .blossom:
-            look.overlay = .leaves
-            look.palette = tree.style.palette == .autumn ? .emerald : tree.style.palette
-            look.leafAmount = cl(treeGrowShown - (full - 1)) * 0.75
+            // the cherry blooms a little more with each bud you open
+            look.overlay = .blossoms
+            let opened = run.map { $0.won ? 1.0 : (Double(budsOpen) + budDwell) / Double(max(1, buds.count)) } ?? 0
+            look.leafAmount = (0.10 + 0.90 * opened) * grownIn
         case .seasons:
-            let s = run.map { $0.won ? 4.0 : $0.progress * 4 } ?? 0
-            if s < 1 || s >= 4 {
-                look.overlay = .blossoms; look.palette = .sakura
-                look.leafAmount = s >= 4 ? cl((t - wonT) / 2) : 0.35 + 0.65 * cl(s)
+            // spring's new leaves, summer's deep red, autumn's blaze, winter's bare branches and snow
+            let sn = run.map { $0.won ? 4.0 : $0.progress * 4 } ?? 1
+            treeSeason = sn >= 4 ? 0 : sn
+            look.overlay = .leaves
+            if sn < 1 || sn >= 4 {
+                look.leafAmount = sn >= 4 ? cl((t - wonT) / 2) : 0.35 + 0.65 * cl(sn)
             } else {
-                look.overlay = .leaves; look.palette = .emerald
-                look.autumn = cl(s - 2)
-                look.leafAmount = s < 3 ? (s < 2 ? 1 : 1 - 0.35 * (s - 2)) : 0.65 * (1 - cl((s - 3) * 1.5))
-                look.snow = cl((s - 3) * 1.5)
+                look.autumn = cl(sn - 2)
+                look.leafAmount = sn < 3 ? (sn < 2 ? 1 : 1 - 0.35 * (sn - 2)) : 0.65 * (1 - cl((sn - 3) * 1.5))
+                look.snow = cl((sn - 3) * 1.5)
             }
-            look.leafAmount *= cl(treeGrowShown - (full - 1))
+            look.leafAmount *= grownIn
+        case .roots:
+            look.leafAmount = grownIn
+            look.rootReach = run.map { $0.won ? 1.0 : 0.25 + 0.75 * $0.progress } ?? 0.25
         default:
-            look.leafAmount = cl(treeGrowShown - (full - 1))
+            look.leafAmount = grownIn
         }
-        tree.draw(&ctx, origin: treeOrigin, scale: treeScale, bounds: size, look: look, t: t)
+        if game != .seasons { treeSeason = 1 }
+        tree.draw(&ctx, origin: treeOrigin, bounds: size, look: look, t: t)
+        // Deep Roots: the light running in along the roots and up into the crown
+        if game == .roots {
+            for p0 in rootPulses {
+                let k = (t - p0) / 3.2
+                for re in tree.rootEnds {
+                    // in along the root for the first half, then up the trunk
+                    let q: CGPoint
+                    if k < 0.5 {
+                        let u = k / 0.5
+                        q = CGPoint(x: Double(re.x) + (Double(tree.foot.x) - Double(re.x)) * u, y: Double(re.y) + (Double(tree.foot.y) - Double(re.y)) * u)
+                    } else {
+                        let u = (k - 0.5) / 0.5
+                        q = CGPoint(x: tree.foot.x, y: Double(tree.foot.y) - (Double(tree.foot.y) - PlayScene.crownY * h) * u)
+                    }
+                    let a = sin(Double.pi * k)
+                    let gr = m * 0.03
+                    ctx.fill(Path(ellipseIn: CGRect(x: Double(q.x) - gr, y: Double(q.y) - gr, width: gr * 2, height: gr * 2)),
+                             with: .radialGradient(Gradient(colors: [Color(red: 1, green: 0.92, blue: 0.62).opacity(0.75 * a), .clear]),
+                                                   center: q, startRadius: 0, endRadius: gr))
+                }
+            }
+        }
 
         // First Blossoms: the buds, closed and glowing until you open them
         if game == .blossom {
-            let pal = (tree.style.palette == .autumn ? TreePalette.sakura : tree.style.palette).blossoms
+            let pal = tree.species.leaves(tree.style.palette, overlay: .blossoms)
             for (k, b) in buds.enumerated() where b < tree.ends.count {
                 let p = tree.ends[b]
                 if k < budsOpen {
@@ -1558,14 +1598,13 @@ final class PlayScene {
             }
         }
         // falling leaves and snow
-        let autumnCols = TreePalette.autumn.leaves
+        let autumnCols = TreeSpecies.mapleAutumn
+        let ownCols = tree.species.leaves(tree.style.palette, overlay: tree.style.overlay)
         for f in fallers {
             if f.kind == 1 {
                 ctx.fill(Path(ellipseIn: CGRect(x: f.x - 1.6, y: f.y - 1.6, width: 3.2, height: 3.2)), with: .color(Color.white.opacity(0.85)))
             } else {
-                let c = game == .stillwind ? (tree.style.overlay == .blossoms ? tree.style.palette.blossoms[f.color % tree.style.palette.blossoms.count]
-                                                                              : tree.style.palette.leaves[f.color % tree.style.palette.leaves.count])
-                                           : autumnCols[f.color % autumnCols.count]
+                let c = game == .stillwind ? ownCols[f.color % ownCols.count] : autumnCols[f.color % autumnCols.count]
                 var g = ctx
                 g.translateBy(x: f.x, y: f.y)
                 g.rotate(by: .radians(f.rot))
@@ -1578,12 +1617,13 @@ final class PlayScene {
         guard let r = run else { return }
         var s = ""
         switch game {
-        case .seedling: s = treeGrowShown < full - 0.05 ? "Focus to grow your tree" : "Fully grown"
+        case .seedling: s = treeGrowShown < full - 0.05 ? "Focus to grow the redwood" : "Fully grown"
         case .stillwind: s = treeWind > 0.9 ? "The wind rises when focus slips. Settle it." : (treeWind < 0.35 ? "Still" : "Settling")
         case .blossom: s = budsOpen < buds.count ? "Blossom \(budsOpen + 1) of \(buds.count) · look at the glowing bud" : "In full bloom"
         case .seasons:
             let sn = r.won ? 4.0 : r.progress * 4
             s = sn < 1 ? "Spring" : (sn < 2 ? "Summer" : (sn < 3 ? "Autumn" : (sn < 4 ? "Winter" : "Spring again")))
+        case .roots: s = r.won ? "Rooted" : "Stay steady and the roots spread"
         default: break
         }
         caption(&ctx, size: size, levelCaption(r, fallback: s))

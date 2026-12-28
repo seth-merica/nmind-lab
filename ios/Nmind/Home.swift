@@ -30,7 +30,7 @@ struct HomeView: View {
 
             levelCard
 
-            if selected.mode == .tree { TreeShaper() }
+            if selected.mode == .tree { TreeShaper(species: selected.game.treeSpecies).id(selected.key) }
 
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
