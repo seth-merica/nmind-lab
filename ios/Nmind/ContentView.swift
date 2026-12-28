@@ -4,7 +4,7 @@ import SwiftUI
 /// Shown on screen so you can tell which build is on the phone. Kept here, not in the Xcode
 /// project file, so updates never touch the file that holds your signing settings.
 enum AppInfo {
-    static let version = "0.36"
+    static let version = "0.37"
 }
 
 enum Palette {
@@ -76,6 +76,7 @@ final class DrawState {
         case .tunnel: back = 1
         case .balloon: back = running ? 0.6 : 1
         case .heart: back = running ? 0.65 : 1
+        case .tree: back = running ? 0.45 : 1
         }
         alpha += (target.0 * dim * back - alpha) * e
         sat += (target.1 - sat) * e

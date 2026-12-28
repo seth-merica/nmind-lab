@@ -78,11 +78,12 @@ struct Level: Identifiable, Equatable {
         case .rise: return "Fill all eight centers"
         case .climb: return "Raise the light to the eighth center"
         case .call: return "Answer all eight centers"
+        case .blossom: return "Open 10 blossoms"
         default: return "Fill the ring"
         }
     }
     /// games whose progress the scene works out itself (it can fall back), not the ring's fill
-    var sceneProgress: Bool { [.constellation, .climb, .call].contains(game) }
+    var sceneProgress: Bool { [.constellation, .climb, .call, .blossom].contains(game) }
 }
 
 /// What each level plays. Within a theme, each is its own game.
@@ -95,10 +96,12 @@ enum Game: String {
     case flight, gates, lanterns, wind, follow, night, horizon
     // Heartbeat
     case ember, waves, petals, gather, twin, breathe
+    // Grove
+    case seedling, stillwind, blossom, seasons
 }
 
 enum Levels {
-    static let chapters = ["First Light", "Skyward", "Heartbeat", "Deeper", "Energy Centers", "The Void"]
+    static let chapters = ["First Light", "Skyward", "Heartbeat", "Deeper", "Energy Centers", "Grove", "The Void"]
 
     static let all: [Level] = [
         // First Light: learning to rest on the center
@@ -181,14 +184,28 @@ enum Levels {
               intro: "One center at a time glows and calls you, in no set order. Look at it and hold calm until it's full.",
               world: 11, key: "callAnswer", game: .call),
 
+        // Grove: the tree you shaped on the start screen
+        Level(n: 26, chapter: 5, name: "Seedling", mode: .tree, minutes: 2, fill: 70, hold: 20, share: 0.75,
+              intro: "A seed in the ground. Your focus grows it into the tree you shaped, branch by branch, until it leafs out.",
+              key: "seedling", game: .seedling),
+        Level(n: 27, chapter: 5, name: "Still Wind", mode: .tree, minutes: 2.5, fill: 100, hold: 30, share: 0.8,
+              intro: "Wind blows through the branches when your focus slips or you tense. Calm settles it until the tree stands still.",
+              key: "stillWind", game: .stillwind),
+        Level(n: 28, chapter: 5, name: "First Blossoms", mode: .tree, minutes: 3, fill: 120, hold: 35, share: 0.8,
+              intro: "Buds glow one at a time along the branches. Look at each and hold calm until it opens.",
+              key: "firstBlossoms", game: .blossom),
+        Level(n: 29, chapter: 5, name: "Four Seasons", mode: .tree, minutes: 4, fill: 160, hold: 50, share: 0.85,
+              intro: "Hold your focus and the tree moves through the year: blossom, full summer leaf, autumn color, winter snow, and spring again.",
+              key: "fourSeasons", game: .seasons),
+
         // The Void
-        Level(n: 26, chapter: 5, name: "Deep Field", mode: .tunnel, minutes: 5, fill: 240, hold: 75, share: 0.85,
+        Level(n: 30, chapter: 6, name: "Deep Field", mode: .tunnel, minutes: 5, fill: 240, hold: 75, share: 0.85,
               intro: "Comets cross the deep. Follow each one with your eyes and catch it before it's gone.", orbs: 8, world: 8,
               key: "deepField", game: .comets),
-        Level(n: 27, chapter: 5, name: "Quiet Mind", mode: .tunnel, minutes: 6, fill: 300, hold: 120, share: 0.85,
+        Level(n: 31, chapter: 6, name: "Quiet Mind", mode: .tunnel, minutes: 6, fill: 300, hold: 120, share: 0.85,
               intro: "No ring, no numbers. As your mind quiets, the light dims to a single point. Rest there until it's done.", hidden: true, world: 9,
               key: "quietMind", game: .fade),
-        Level(n: 28, chapter: 5, name: "The Void", mode: .tunnel, minutes: 8, fill: 400, hold: 150, share: 0.9,
+        Level(n: 32, chapter: 6, name: "The Void", mode: .tunnel, minutes: 8, fill: 400, hold: 150, share: 0.9,
               intro: "The finale. All the way in.", wander: 1.3, world: 12, key: "void", game: .finale),
     ]
 

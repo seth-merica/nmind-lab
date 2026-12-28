@@ -1,6 +1,6 @@
 import SwiftUI
 
-// The start screen: the level you're on, the map of all 24, and free flow.
+// The start screen: the level you're on, the map of every level, and free flow.
 
 struct HomeView: View {
     @ObservedObject var engine: Engine
@@ -29,6 +29,8 @@ struct HomeView: View {
             streakRow
 
             levelCard
+
+            if selected.mode == .tree { TreeShaper() }
 
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
