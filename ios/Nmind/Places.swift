@@ -55,6 +55,10 @@ enum Place: String, CaseIterable {
             paintedBigSur(&ctx, w: w, h: h, s: scroll, t: t)
             return
         }
+        if self == .stPete, PlaceArt.has("stpete_sky") {
+            paintedStPete(&ctx, w: w, h: h, s: scroll, t: t)
+            return
+        }
         sky(&ctx, w: w, h: h, t: t, scroll: scroll)
         switch self {
         case .bigSur: bigSur(&ctx, w: w, h: h, s: scroll, t: t)
@@ -124,7 +128,7 @@ enum Place: String, CaseIterable {
                 ctx.stroke(b, with: .color(rgb(0.15, 0.15, 0.2, 0.45)), lineWidth: 1.1)
             }
         }
-        let painted = self == .bigSur && PlaceArt.has("bigsur_sky")
+        let painted = (self == .bigSur && PlaceArt.has("bigsur_sky")) || (self == .stPete && PlaceArt.has("stpete_sky"))
         // haze where the land meets the sky
         if !painted {
             let hazeC = skyStops.last?.0 ?? .white
@@ -299,6 +303,32 @@ enum Place: String, CaseIterable {
         }
     }
 
+    /// St. Petersburg from painted layers: the sky fills the screen, downtown's skyline across the
+    /// bay drifts slowly (it never repeats: it eases to a stop at its far end), and the St. Pete
+    /// Pier passes once in front, faster, its promenade running on past both ends and easing away.
+    private func paintedStPete(_ ctx: inout GraphicsContext, w: Double, h: Double, s: Double, t: Double) {
+        if let sky = PlaceArt.image("stpete_sky") {
+            PlaceArt.fill(&ctx, sky, in: CGRect(x: 0, y: 0, width: w, height: h))
+        }
+        if let sk = PlaceArt.image("stpete_skyline") {
+            // the picture's first 1396 of 2256 rows are downtown; the rest is bay carried down
+            let picH = 0.30 * h
+            let fullH = picH * 2256 / 1396
+            let fullW = fullH * Double(sk.size.width / max(1, sk.size.height))
+            let maxOff = max(0, fullW - w)
+            let off = maxOff > 0 ? maxOff * (1 - exp(-s * 0.012 * w / maxOff)) : 0
+            ctx.draw(Image(uiImage: sk), in: CGRect(x: -off, y: 0.835 * h - picH, width: fullW, height: fullH))
+        }
+        if let pier = PlaceArt.image("stpete_pier") {
+            // the pier's own picture is 1508 of the image's 4868 columns, starting at 840
+            let ph = 0.38 * h
+            let allW = ph * Double(pier.size.width / max(1, pier.size.height))
+            let mainW = allW * 1508 / 4868, lead = allW * 840 / 4868
+            let x = 0.62 * w - 0.5 * mainW - s * 0.10 * w - lead
+            if x + allW > 0 { ctx.draw(Image(uiImage: pier), in: CGRect(x: x, y: h - ph, width: allW, height: ph)) }
+        }
+    }
+
     /// screen x of something that repeats every `period` screen widths and slides at `speed`
     private func loopX(_ x0: Double, _ s: Double, _ speed: Double, _ period: Double, _ w: Double) -> Double {
         (pmod(x0 - s * speed + 0.4, period) - 0.4) * w
@@ -396,34 +426,8 @@ enum Place: String, CaseIterable {
     }
 
     private func stPete(_ ctx: inout GraphicsContext, w: Double, h: Double, s: Double, t: Double) {
+        // drawn only if the painted downtown and pier are missing: the bay and a beach with palms
         water(&ctx, w: w, h: h, top: rgb(0.40, 0.72, 0.78), deep: rgb(0.08, 0.40, 0.50), t: t, glintX: nil)
-        // the Sunshine Skyway: a long low causeway rising to the yellow cable-stayed span
-        let bx = loopX(0.5, s, 0.06, 2.4, w)
-        let deckBase = 0.695 * h, deckTop = 0.655 * h
-        var deck = Path()
-        deck.move(to: CGPoint(x: bx - 0.9 * w, y: deckBase))
-        deck.addLine(to: CGPoint(x: bx - 0.30 * w, y: deckBase))
-        deck.addQuadCurve(to: CGPoint(x: bx + 0.30 * w, y: deckBase), control: CGPoint(x: bx, y: deckTop - 0.03 * h))
-        deck.addLine(to: CGPoint(x: bx + 0.9 * w, y: deckBase))
-        ctx.stroke(deck, with: .color(rgb(0.92, 0.92, 0.90)), lineWidth: 3)
-        let yellow = rgb(1.0, 0.80, 0.18)
-        for side in [-1.0, 1.0] {
-            let px = bx + side * 0.11 * w
-            let topY = 0.54 * h
-            let deckAt = deckTop - 0.005 * h
-            var pylon = Path()
-            pylon.move(to: CGPoint(x: px, y: topY)); pylon.addLine(to: CGPoint(x: px, y: deckBase + 0.012 * h))
-            ctx.stroke(pylon, with: .color(rgb(0.95, 0.95, 0.92)), lineWidth: 4)
-            for k in 1...7 {
-                let f = Double(k) / 7
-                for dir in [-1.0, 1.0] {
-                    var c = Path()
-                    c.move(to: CGPoint(x: px, y: topY + 0.006 * h * Double(k)))
-                    c.addLine(to: CGPoint(x: px + dir * 0.1 * w * f, y: deckAt + 0.01 * h * f))
-                    ctx.stroke(c, with: .color(yellow.opacity(0.95)), lineWidth: 1.3)
-                }
-            }
-        }
         sand(&ctx, w: w, h: h, light: rgb(0.97, 0.92, 0.80), dark: rgb(0.86, 0.78, 0.62))
         for k in 0..<3 {
             let x = loopX(0.1 + 0.55 * Double(k), s, 0.25, 1.7, w)
