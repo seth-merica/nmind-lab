@@ -11,6 +11,15 @@ import UIKit
 fileprivate func cl(_ x: Double, _ a: Double = 0, _ b: Double = 1) -> Double { min(b, max(a, x)) }
 fileprivate func mix(_ a: Double, _ b: Double, _ t: Double) -> Double { a + (b - a) * t }
 fileprivate func frac(_ x: Double) -> Double { x - floor(x) }
+
+/// How far a far strip has travelled, 0 to 1: it drifts with the balloon's flight, easing to a
+/// stop, and it is sure to reach its end as the game nears its end, so the last things on it
+/// (Mount Erciyes, Makati, Dois Irmãos) are in view for the last stretch.
+fileprivate func farTravel(_ s: Double, _ p: Double) -> Double {
+    let byFlight = 1 - exp(-s * 0.02)
+    let x = min(1, max(0, p / 0.88))
+    return max(byFlight, x * x * (3 - 2 * x))
+}
 fileprivate func rgb(_ r: Double, _ g: Double, _ b: Double, _ a: Double = 1) -> Color { Color(red: r, green: g, blue: b).opacity(a) }
 fileprivate func pmod(_ x: Double, _ m: Double) -> Double { let r = x.truncatingRemainder(dividingBy: m); return r < 0 ? r + m : r }
 
@@ -363,7 +372,7 @@ enum Place: String, CaseIterable {
         let k = 0.24 * h / 404
         let stripW = 3052 * k
         let maxOff = max(0, stripW - w)
-        let ox = maxOff * (1 - exp(-s * 0.02))
+        let ox = maxOff * farTravel(s, p)
         if let sea = PlaceArt.image("samui_sea") {
             let top = hz + 17 * k - 1
             ctx.draw(Image(uiImage: sea), in: CGRect(x: -ox, y: top, width: stripW, height: h - top + 2))
@@ -404,7 +413,7 @@ enum Place: String, CaseIterable {
         // the far strip: 1912 of its rows would fill the screen; horizon at row 444
         let k = h / 1912
         let stripW = 3012 * k
-        let ox = max(0, stripW - w) * (1 - exp(-s * 0.02))
+        let ox = max(0, stripW - w) * farTravel(s, p)
         if let sea = PlaceArt.image("rio_sea") {
             let top = hz + 12 * k
             ctx.draw(Image(uiImage: sea), in: CGRect(x: -ox, y: top, width: stripW, height: h - top + 2))
@@ -466,7 +475,7 @@ enum Place: String, CaseIterable {
         case .rio: return PlaceArt.has("rio_sky") ? Place.rioStatue(w: w, h: h, progress: p) : nil
         default:
             guard let bay = PaintedBay.of(self), PlaceArt.has(bay.prefix + "_sky") else { return nil }
-            let a = bay.sacred(w: w, h: h, progress: p), b = bay.farSacred(w: w, h: h, scroll: scroll)
+            let a = bay.sacred(w: w, h: h, progress: p), b = bay.farSacred(w: w, h: h, scroll: scroll, progress: p)
             if let a = a, let b = b { return a.union(b) }
             return a ?? b
         }
@@ -957,16 +966,16 @@ struct PaintedBay {
     }
 
     /// the far strip's left edge and top on screen
-    func farOrigin(w: Double, h: Double, scroll s: Double) -> (x: Double, y: Double, k: Double) {
+    func farOrigin(w: Double, h: Double, scroll s: Double, progress p: Double) -> (x: Double, y: Double, k: Double) {
         let k = h / rowsPerScreen
-        let ox = max(0, farW * k - w) * (1 - exp(-s * 0.02))
+        let ox = max(0, farW * k - w) * farTravel(s, p)
         let top = farToBottom ? h - farH * k : PaintedBay.horizon * h - farWater * k
         return (-ox, top, k)
     }
 
-    func farSacred(w: Double, h: Double, scroll s: Double) -> CGRect? {
+    func farSacred(w: Double, h: Double, scroll s: Double, progress p: Double) -> CGRect? {
         guard let px = farSacredPx else { return nil }
-        let o = farOrigin(w: w, h: h, scroll: s)
+        let o = farOrigin(w: w, h: h, scroll: s, progress: p)
         let r = CGRect(x: o.x + Double(px.minX) * o.k, y: o.y + Double(px.minY) * o.k, width: Double(px.width) * o.k, height: Double(px.height) * o.k)
         return Double(r.maxX) > 0 && Double(r.minX) < w ? r : nil
     }
@@ -981,7 +990,7 @@ struct PaintedBay {
 
     func draw(_ ctx: inout GraphicsContext, w: Double, h: Double, s: Double, progress p: Double,
               behindLandmark: (inout GraphicsContext) -> Void = { _ in }) {
-        let fo = farOrigin(w: w, h: h, scroll: s)
+        let fo = farOrigin(w: w, h: h, scroll: s, progress: p)
         let hz = farToBottom ? fo.y + farWater * fo.k : PaintedBay.horizon * h
         if let sky = PlaceArt.image(prefix + "_sky") {
             let ia = Double(sky.size.width / max(1, sky.size.height))
@@ -989,6 +998,16 @@ struct PaintedBay {
             var dw = w, dh = w / ia
             if dh < areaH { dh = areaH; dw = dh * ia }
             ctx.draw(Image(uiImage: sky), in: CGRect(x: (w - dw) / 2, y: areaH - dh, width: dw, height: dh))
+            if farToBottom {
+                // the land's top edge dips below the horizon in places (around Mount Erciyes), so the
+                // sky carries on a little further down: its own lowest rows, mirrored, so it runs on
+                // seamlessly while the clouds stay where they are
+                var g = ctx
+                g.clip(to: Path(CGRect(x: 0, y: areaH - 1, width: w, height: 0.06 * h)))
+                g.translateBy(x: 0, y: 2 * areaH)
+                g.scaleBy(x: 1, y: -1)
+                g.draw(Image(uiImage: sky), in: CGRect(x: (w - dw) / 2, y: areaH - dh, width: dw, height: dh))
+            }
         }
         let k = fo.k
         let stripW = farW * k
