@@ -28,19 +28,6 @@ enum Place: String, CaseIterable {
         case .stPete: return "St. Petersburg, Florida"
         case .kohSamui: return "Koh Samui, Thailand"
         case .rio: return "Rio de Janeiro, Brazil"
-        case .cappadocia:
-            // Uchisar Castle leads the far strip, then Rose Valley and Mount Erciyes; Pasabag's
-            // fairy chimneys pass once after the castle; the launch field with its cave house
-            var bay = PaintedBay(prefix: "cappadocia", farW: 3279, farH: 697, farWater: 284, rowsPerScreen: 1912,
-                                 seaDrop: 0, lmHeight: 0.47, lmWater: 985, lmStart: 0.20, lmSpan: 0.62,
-                                 sacredPx: CGRect(x: 70, y: 100, width: 1400, height: 800),
-                                 nearHeight: 0.46, nearGroundRow: 850, nearX0: -0.12, nearSpeed: 0.24)
-            bay.lmBaseY = 0.965
-            bay.farToBottom = true
-            bay.farSacredPx = CGRect(x: 360, y: 28, width: 520, height: 290)
-            bay.otherBalloons = 9
-            bay.othersRise = true
-            return bay
         case .manila: return "Manila Bay, Philippines"
         case .cappadocia: return "Cappadocia, Türkiye"
         case .grandCanyon: return "Grand Canyon, Arizona"
@@ -94,7 +81,9 @@ enum Place: String, CaseIterable {
             return
         }
         if let bay = PaintedBay.of(self), PlaceArt.has(bay.prefix + "_sky") {
-            bay.draw(&ctx, w: w, h: h, s: scroll, progress: progress)
+            bay.draw(&ctx, w: w, h: h, s: scroll, progress: progress) { c in
+                self.otherBalloons(&c, w: w, h: h, scroll: scroll, t: t)
+            }
             return
         }
         sky(&ctx, w: w, h: h, t: t, scroll: scroll)
@@ -131,41 +120,9 @@ enum Place: String, CaseIterable {
                                                   center: c, startRadius: 0, endRadius: h * 0.9))
             }
         }
-        // other balloons, far away, drifting at their own pace
-        let hues: [(Double, Double, Double)] = [(0.95, 0.42, 0.40), (0.98, 0.78, 0.30), (0.40, 0.75, 0.85), (0.62, 0.45, 0.85), (0.35, 0.78, 0.50)]
-        let bay = PaintedBay.of(self).flatMap { PlaceArt.has($0.prefix + "_sky") ? $0 : nil }
-        let count = bay?.otherBalloons ?? 5
-        for i in 0..<count {
-            let seed = Double(i)
-            let depth = 0.35 + 0.65 * frac(seed * 0.618 + 0.21)            // 0.35 far, 1 nearer
-            let x = loopX(frac(seed * 0.377 + 0.1) * 1.6, scroll + t * 0.006 * (1 + seed * 0.2), 0.02 + 0.04 * depth, 1.6, w)
-            let lowest = self == .kohSamui || self == .rio || self == .manila || self == .cappadocia ? 0.20 : 0.38   // high, clear of the sacred landmarks
-            var y = (0.22 + lowest * frac(seed * 0.83 + 0.4)) * h + 6 * sin(t * 0.3 + seed)
-            // Cappadocia at dawn: the other balloons lift off around you and rise through the flight
-            if bay?.othersRise == true {
-                let rise = frac(seed * 0.29 + scroll * 0.004 * (0.6 + depth))
-                y = (0.62 - 0.46 * rise) * h + 4 * sin(t * 0.3 + seed)
-            }
-            let r = m * 0.012 * (0.6 + 1.2 * depth)
-            let (cr, cg, cb) = hues[i % hues.count]
-            if bay != nil {
-                // a shaded envelope with its gores and a basket, faded by distance
-                let img = PaintedBay.farBalloon(i % hues.count, hues[i % hues.count])
-                var g = ctx
-                g.opacity = 0.55 + 0.45 * depth
-                g.draw(Image(uiImage: img), in: CGRect(x: x - r * 1.05, y: y - r * 1.05, width: r * 2.1, height: r * 2.1 * 1.42))
-                continue
-            }
-            let haze = night ? 0.35 : 0.45 * (1 - depth) + 0.15
-            if night {
-                ctx.fill(Path(ellipseIn: CGRect(x: x - r * 2.5, y: y - r * 1.2, width: r * 5, height: r * 5)),
-                         with: .radialGradient(Gradient(colors: [rgb(1, 0.7, 0.35, 0.35), .clear]), center: CGPoint(x: x, y: y + r), startRadius: 0, endRadius: r * 2.5))
-            }
-            var env = Path()
-            env.addEllipse(in: CGRect(x: x - r, y: y - r, width: r * 2, height: r * 2.2))
-            ctx.fill(env, with: .linearGradient(Gradient(colors: [rgb(cr, cg, cb, 0.95 - haze), rgb(cr * 0.6, cg * 0.6, cb * 0.6, 0.95 - haze)]),
-                                                startPoint: CGPoint(x: x - r, y: y - r), endPoint: CGPoint(x: x + r, y: y + r)))
-            ctx.fill(Path(CGRect(x: x - r * 0.18, y: y + r * 1.55, width: r * 0.36, height: r * 0.3)), with: .color(rgb(0.3, 0.2, 0.12, 0.8 - haze)))
+        // other balloons, far away; over a painted place they fly behind its landmark instead
+        if !(PaintedBay.of(self).map { PlaceArt.has($0.prefix + "_sky") } ?? false) {
+            otherBalloons(&ctx, w: w, h: h, scroll: scroll, t: t)
         }
         // distant birds, a loose line of them
         if !night {
@@ -524,6 +481,47 @@ enum Place: String, CaseIterable {
     }
 
     /// screen x of something that repeats every `period` screen widths and slides at `speed`
+
+    /// Other balloons, far away, drifting at their own pace.
+    func otherBalloons(_ ctx: inout GraphicsContext, w: Double, h: Double, scroll: Double, t: Double) {
+        let m = min(w, h)
+        let hues: [(Double, Double, Double)] = [(0.95, 0.42, 0.40), (0.98, 0.78, 0.30), (0.40, 0.75, 0.85), (0.62, 0.45, 0.85), (0.35, 0.78, 0.50)]
+        let bay = PaintedBay.of(self).flatMap { PlaceArt.has($0.prefix + "_sky") ? $0 : nil }
+        let count = bay?.otherBalloons ?? 5
+        for i in 0..<count {
+            let seed = Double(i)
+            let depth = 0.35 + 0.65 * frac(seed * 0.618 + 0.21)            // 0.35 far, 1 nearer
+            let x = loopX(frac(seed * 0.377 + 0.1) * 1.6, scroll + t * 0.006 * (1 + seed * 0.2), 0.02 + 0.04 * depth, 1.6, w)
+            let lowest = self == .kohSamui || self == .rio || self == .manila || self == .cappadocia ? 0.20 : 0.38   // high, clear of the sacred landmarks
+            var y = (0.22 + lowest * frac(seed * 0.83 + 0.4)) * h + 6 * sin(t * 0.3 + seed)
+            // Cappadocia at dawn: the other balloons lift off around you and rise through the flight
+            if bay?.othersRise == true {
+                let rise = frac(seed * 0.29 + scroll * 0.004 * (0.6 + depth))
+                y = (0.62 - 0.46 * rise) * h + 4 * sin(t * 0.3 + seed)
+            }
+            let r = m * 0.012 * (0.6 + 1.2 * depth)
+            let (cr, cg, cb) = hues[i % hues.count]
+            if bay != nil {
+                // a shaded envelope with its gores and a basket, faded by distance
+                let img = PaintedBay.farBalloon(i % hues.count, hues[i % hues.count])
+                var g = ctx
+                g.opacity = 0.55 + 0.45 * depth
+                g.draw(Image(uiImage: img), in: CGRect(x: x - r * 1.05, y: y - r * 1.05, width: r * 2.1, height: r * 2.1 * 1.42))
+                continue
+            }
+            let haze = night ? 0.35 : 0.45 * (1 - depth) + 0.15
+            if night {
+                ctx.fill(Path(ellipseIn: CGRect(x: x - r * 2.5, y: y - r * 1.2, width: r * 5, height: r * 5)),
+                         with: .radialGradient(Gradient(colors: [rgb(1, 0.7, 0.35, 0.35), .clear]), center: CGPoint(x: x, y: y + r), startRadius: 0, endRadius: r * 2.5))
+            }
+            var env = Path()
+            env.addEllipse(in: CGRect(x: x - r, y: y - r, width: r * 2, height: r * 2.2))
+            ctx.fill(env, with: .linearGradient(Gradient(colors: [rgb(cr, cg, cb, 0.95 - haze), rgb(cr * 0.6, cg * 0.6, cb * 0.6, 0.95 - haze)]),
+                                                startPoint: CGPoint(x: x - r, y: y - r), endPoint: CGPoint(x: x + r, y: y + r)))
+            ctx.fill(Path(CGRect(x: x - r * 0.18, y: y + r * 1.55, width: r * 0.36, height: r * 0.3)), with: .color(rgb(0.3, 0.2, 0.12, 0.8 - haze)))
+        }
+    }
+
     private func loopX(_ x0: Double, _ s: Double, _ speed: Double, _ period: Double, _ w: Double) -> Double {
         (pmod(x0 - s * speed + 0.4, period) - 0.4) * w
     }
@@ -924,6 +922,19 @@ struct PaintedBay {
 
     static func of(_ place: Place) -> PaintedBay? {
         switch place {
+        case .cappadocia:
+            // Uchisar Castle leads the far strip, then Rose Valley and Mount Erciyes; Pasabag's
+            // fairy chimneys pass once after the castle; the launch field with its cave house
+            var bay = PaintedBay(prefix: "cappadocia", farW: 3279, farH: 697, farWater: 284, rowsPerScreen: 1912,
+                                 seaDrop: 0, lmHeight: 0.47, lmWater: 985, lmStart: 0.20, lmSpan: 0.62,
+                                 sacredPx: CGRect(x: 70, y: 100, width: 1400, height: 800),
+                                 nearHeight: 0.46, nearGroundRow: 850, nearX0: -0.12, nearSpeed: 0.24)
+            bay.lmBaseY = 0.965
+            bay.farToBottom = true
+            bay.farSacredPx = CGRect(x: 360, y: 28, width: 520, height: 290)
+            bay.otherBalloons = 9
+            bay.othersRise = true
+            return bay
         case .manila:
             // Strata 2000 leads the far strip, then Makati; Fort Santiago and Manila Cathedral pass
             // once after Strata has had its moment; the Baywalk seawall with its jeepney and bangka
@@ -968,7 +979,8 @@ struct PaintedBay {
         return Double(r.maxX) > 0 && Double(r.minX) < w ? r : nil
     }
 
-    func draw(_ ctx: inout GraphicsContext, w: Double, h: Double, s: Double, progress p: Double) {
+    func draw(_ ctx: inout GraphicsContext, w: Double, h: Double, s: Double, progress p: Double,
+              behindLandmark: (inout GraphicsContext) -> Void = { _ in }) {
         let fo = farOrigin(w: w, h: h, scroll: s)
         let hz = farToBottom ? fo.y + farWater * fo.k : PaintedBay.horizon * h
         if let sky = PlaceArt.image(prefix + "_sky") {
@@ -987,6 +999,7 @@ struct PaintedBay {
         if let far = PlaceArt.image(prefix + "_far") {
             ctx.draw(Image(uiImage: far), in: CGRect(x: fo.x, y: fo.y, width: stripW, height: farH * k + (farToBottom ? 1 : 0)))
         }
+        behindLandmark(&ctx)
         let lm = landmarkFrame(w: w, h: h, progress: p)
         if Double(lm.maxX) > 0 && Double(lm.minX) < w, let img = PlaceArt.image(prefix + "_landmark") {
             ctx.draw(Image(uiImage: img), in: lm)

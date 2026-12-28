@@ -1865,8 +1865,8 @@ final class PlayScene {
         case .blossom: base = 6.5
         case .roots: base = 11
         case .seasons: base = 9
-        case .stillwind: base = 10
-        default: base = 9
+        case .stillwind: base = 13
+        default: base = 12
         }
         flyers = []
         flyers.reserveCapacity(n)
