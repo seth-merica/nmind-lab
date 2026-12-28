@@ -310,7 +310,7 @@ enum Place: String, CaseIterable {
     /// seam; the bridge passes once. Nothing repeats as a mirror image.
     private func paintedBigSur(_ ctx: inout GraphicsContext, w: Double, h: Double, s: Double, t: Double) {
         if let sky = PlaceArt.image("bigsur_sky") {
-            PlaceArt.fill(&ctx, sky, in: CGRect(x: 0, y: 0, width: w, height: h))
+            PlaceArt.sky(&ctx, sky, w: w, bottom: h, travel: farTravel(s, 0))
         }
         if let far = PlaceArt.image("bigsur_far"), let more = PlaceArt.image("bigsur_far_more") {
             PlaceArt.strip(&ctx, lead: far, then: more, bottom: 0.86 * h, height: 0.40 * h, offset: s * 0.015 * w, w: w)
@@ -330,7 +330,7 @@ enum Place: String, CaseIterable {
     /// Pier passes once in front, faster, its promenade running on past both ends and easing away.
     private func paintedStPete(_ ctx: inout GraphicsContext, w: Double, h: Double, s: Double, t: Double) {
         if let sky = PlaceArt.image("stpete_sky") {
-            PlaceArt.fill(&ctx, sky, in: CGRect(x: 0, y: 0, width: w, height: h))
+            PlaceArt.sky(&ctx, sky, w: w, bottom: h, travel: farTravel(s, 0))
         }
         if let sk = PlaceArt.image("stpete_skyline") {
             // the picture's first 1396 of 2256 rows are downtown; the rest is bay carried down
@@ -361,12 +361,8 @@ enum Place: String, CaseIterable {
     private func paintedSamui(_ ctx: inout GraphicsContext, w: Double, h: Double, s: Double, t: Double, progress p: Double) {
         let hz = Place.samuiHorizon * h
         if let sky = PlaceArt.image("samui_sky") {
-            // fills to just past the horizon, its bottom on the horizon
-            let ia = Double(sky.size.width / max(1, sky.size.height))
-            let areaH = hz + 0.02 * h
-            var dw = w, dh = w / ia
-            if dh < areaH { dh = areaH; dw = dh * ia }
-            ctx.draw(Image(uiImage: sky), in: CGRect(x: (w - dw) / 2, y: areaH - dh, width: dw, height: dh))
+            // fills to just past the horizon, its bottom on the horizon, drifting slowly
+            PlaceArt.sky(&ctx, sky, w: w, bottom: hz + 0.02 * h, travel: farTravel(s, p))
         }
         // the islands strip: 404 of its rows would be 0.24 of the screen; horizon at row 233
         let k = 0.24 * h / 404
@@ -404,11 +400,7 @@ enum Place: String, CaseIterable {
     private func paintedRio(_ ctx: inout GraphicsContext, w: Double, h: Double, s: Double, progress p: Double) {
         let hz = 0.77 * h
         if let sky = PlaceArt.image("rio_sky") {
-            let ia = Double(sky.size.width / max(1, sky.size.height))
-            let areaH = hz + 0.02 * h
-            var dw = w, dh = w / ia
-            if dh < areaH { dh = areaH; dw = dh * ia }
-            ctx.draw(Image(uiImage: sky), in: CGRect(x: (w - dw) / 2, y: areaH - dh, width: dw, height: dh))
+            PlaceArt.sky(&ctx, sky, w: w, bottom: hz + 0.02 * h, travel: farTravel(s, p))
         }
         // the far strip: 1912 of its rows would fill the screen; horizon at row 444
         let k = h / 1912
@@ -871,6 +863,21 @@ enum PlaceArt {
     static func has(_ name: String) -> Bool { image(name) != nil }
 
     /// Draws an image to cover a rectangle, keeping its shape.
+    /// A painted sky with its bottom on `bottom`, drawn wider than the screen so it can drift very
+    /// slowly as you fly, less than anything in front of it, without its edge or a repeat ever
+    /// showing. `travel` runs 0 to 1 over the flight. With Reduce Motion it stays put.
+    @discardableResult
+    static func sky(_ ctx: inout GraphicsContext, _ img: UIImage, w: Double, bottom: Double, travel: Double) -> CGRect {
+        let ia = Double(img.size.width / max(1, img.size.height))
+        let dw = max(w * 1.15, bottom * ia)
+        let dh = dw / ia
+        let room = dw - w
+        let u = UIAccessibility.isReduceMotionEnabled ? 0.5 : min(1, max(0, travel))
+        let r = CGRect(x: -room * u, y: bottom - dh, width: dw, height: dh)
+        ctx.draw(Image(uiImage: img), in: r)
+        return r
+    }
+
     static func fill(_ ctx: inout GraphicsContext, _ img: UIImage, in r: CGRect) {
         let ia = img.size.width / max(1, img.size.height), ra = r.width / max(1, r.height)
         var d = r
@@ -993,11 +1000,8 @@ struct PaintedBay {
         let fo = farOrigin(w: w, h: h, scroll: s, progress: p)
         let hz = farToBottom ? fo.y + farWater * fo.k : PaintedBay.horizon * h
         if let sky = PlaceArt.image(prefix + "_sky") {
-            let ia = Double(sky.size.width / max(1, sky.size.height))
             let areaH = hz + 0.02 * h
-            var dw = w, dh = w / ia
-            if dh < areaH { dh = areaH; dw = dh * ia }
-            ctx.draw(Image(uiImage: sky), in: CGRect(x: (w - dw) / 2, y: areaH - dh, width: dw, height: dh))
+            let r = PlaceArt.sky(&ctx, sky, w: w, bottom: areaH, travel: farTravel(s, p))
             if farToBottom {
                 // the land's top edge dips below the horizon in places (around Mount Erciyes), so the
                 // sky carries on a little further down: its own lowest rows, mirrored, so it runs on
@@ -1006,7 +1010,7 @@ struct PaintedBay {
                 g.clip(to: Path(CGRect(x: 0, y: areaH - 1, width: w, height: 0.06 * h)))
                 g.translateBy(x: 0, y: 2 * areaH)
                 g.scaleBy(x: 1, y: -1)
-                g.draw(Image(uiImage: sky), in: CGRect(x: (w - dw) / 2, y: areaH - dh, width: dw, height: dh))
+                g.draw(Image(uiImage: sky), in: r)
             }
         }
         let k = fo.k
