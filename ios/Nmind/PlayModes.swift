@@ -109,6 +109,13 @@ final class PlayScene {
     private var speed = 0.0, dist = 0.0, scroll = 0.0
     private var lean = 0.0, lastX = 0.5, gust = 0.0
     private var aloftTime = 0.0, nextSpawn = 0.0, nextObstacle = 0.0
+    /// how far through the flight the painted world is, 0 to 1; it only goes forward
+    private var flightP = 0.0
+    /// Koh Samui: the space around the Big Buddha, in 0 to 1 screen units, while he's on screen.
+    /// Out of respect nothing passes in front of him: lanterns, gates, birds, kites, sparks,
+    /// text and the balloon all keep out of it.
+    private(set) var statueZone: CGRect? = nil
+    private var statueLift = 0.0
     private var spawnedLanterns = 0, spawnedGates = 0, spawnedObstacles = 0
     private var gotLanterns = 0, gotGates = 0
     /// where the balloon is drawn: on the target, plus any push from bumping into something
@@ -167,7 +174,7 @@ final class PlayScene {
     private func reset(_ engine: Engine, run: LevelRun?) {
         fillShown = 0; lastReturns = 0; wonSeen = false; wonT = -100; depthShown = 0
         heat = 0; lift = 0; liftShown = 0; aloft = false; liftedAt = -100
-        speed = 0; dist = 0; scroll = 0; lean = 0; lastX = 0.5; gust = 0
+        speed = 0; dist = 0; scroll = 0; lean = 0; lastX = 0.5; gust = 0; flightP = 0; statueZone = nil; statueLift = 0
         aloftTime = 0; nextSpawn = 0; nextObstacle = 4; spawnedLanterns = 0; spawnedGates = 0; spawnedObstacles = 0
         gotLanterns = 0; gotGates = 0
         pushX = 0; pushY = 0; popAt = -100; safeUntil = 0; lastBump = -100; holdYSent = -1
@@ -228,10 +235,25 @@ final class PlayScene {
         let want = run.map { $0.won ? 1 : $0.progress } ?? FocusColor.display(F)
         fillShown += (want - fillShown) * min(1, dt / (run == nil ? 0.25 : 0.6))
         if want >= 1 && fillShown > 0.985 { fillShown = 1 }
+        flightP = max(flightP, run == nil ? 0 : fillShown)
+        statueZone = nil
+        if mode == .balloon, run?.level.place == .kohSamui, PlaceArt.has("samui_sky") {
+            let w = max(1, Double(sz.width)), h = max(1, Double(sz.height))
+            // from just before he comes in at the right to just after he leaves at the left
+            let ahead = Place.samuiStatue(w: w, h: h, progress: min(1, flightP + 0.06))
+            let now = Place.samuiStatue(w: w, h: h, progress: flightP)
+            if let a = now ?? ahead {
+                let b = (now != nil && ahead != nil) ? now!.union(ahead!) : a
+                statueZone = CGRect(x: Double(b.minX) / w - 0.10, y: Double(b.minY) / h - 0.07,
+                                    width: Double(b.width) / w + 0.20, height: Double(b.height) / h + 0.10)
+            }
+        }
         if let r = run, r.won, !wonSeen { wonSeen = true; wonT = t }
         if let r = run, r.returns > lastReturns {
             lastReturns = r.returns
-            sparkBurst(at: CGPoint(x: cx * sz.width, y: cy * sz.height), count: 18, speed: 0.25, hearts: false)
+            if !(statueZone?.contains(CGPoint(x: cx, y: cy)) ?? false) {
+                sparkBurst(at: CGPoint(x: cx * sz.width, y: cy * sz.height), count: 18, speed: 0.25, hearts: false)
+            }
             Soundscape.shared.steer()
         }
 
@@ -314,6 +336,7 @@ final class PlayScene {
         // above the target, unless the target is up there too; then just below it
         var y = 0.2
         if abs(targetY - y) < reach + 0.05 { y = targetY + reach + 0.055 }
+        if let z = statueZone, y > Double(z.minY) - 0.03 { y = max(0.12, min(0.2, targetY - reach - 0.055)) }
         g.draw(Text(s).font(.footnote.weight(.medium)).foregroundColor(Palette.foam),
                at: CGPoint(x: size.width / 2, y: size.height * y))
     }
@@ -741,7 +764,7 @@ final class PlayScene {
         let popped = t - popAt < 2.5
         run?.paused = popped
         bx = cx * w + pushX
-        by = cy * h + pushY
+        by = cy * h + pushY - statueLift
 
         guard let r = run, aloft, !r.won else { return }
         let lv = r.level
@@ -753,16 +776,20 @@ final class PlayScene {
             if near && reading { r.followSeconds += dt }
         }
         // lanterns and gates float in from ahead, spaced over the flight
+        // Koh Samui: while the Buddha is near or on screen, everything stays above him
+        let ceilY = statueZone.map { Double($0.minY) - 0.06 }
         let total = lv.lanterns + lv.gates
         if total > 0 && spawnedLanterns + spawnedGates < total && aloftTime >= nextSpawn {
             nextSpawn = aloftTime + max(6, lv.fill * 0.7 / Double(total))
             let gatesDue = lv.gates > 0 && Double(spawnedGates) / Double(lv.gates) <= Double(spawnedLanterns) / Double(max(1, lv.lanterns))
             if (gatesDue || spawnedLanterns >= lv.lanterns) && spawnedGates < lv.gates {
                 spawnedGates += 1
-                things.append(Thing(kind: .gate, x: 1.15, y: Double.random(in: 0.28...0.60), born: t, seed: Double.random(in: 0...1)))
+                let top = min(0.60, max(0.30, ceilY ?? 0.60))
+                things.append(Thing(kind: .gate, x: 1.15, y: Double.random(in: min(0.28, top - 0.02)...top), born: t, seed: Double.random(in: 0...1)))
             } else {
                 spawnedLanterns += 1
-                things.append(Thing(kind: .lantern, x: 1.1, y: Double.random(in: 0.22...0.62), born: t, seed: Double.random(in: 0...1)))
+                let top = min(0.62, max(0.26, ceilY ?? 0.62))
+                things.append(Thing(kind: .lantern, x: 1.1, y: Double.random(in: min(0.22, top - 0.02)...top), born: t, seed: Double.random(in: 0...1)))
             }
         }
         // obstacles, from the place: birds, kites or rock spires
@@ -771,7 +798,8 @@ final class PlayScene {
             spawnedObstacles += 1
             let kinds = (lv.place ?? .bigSur).obstacles
             let ob = kinds[Int.random(in: 0..<kinds.count)]
-            let y = ob == .spire ? Double.random(in: 0.40...0.56) : Double.random(in: 0.20...0.60)
+            let top = min(0.60, max(0.24, ceilY ?? 0.60))
+            let y = ob == .spire ? Double.random(in: 0.40...0.56) : Double.random(in: min(0.20, top - 0.02)...top)
             things.append(Thing(kind: .obstacle, x: 1.2, y: y, born: t, seed: Double.random(in: 0...1), ob: ob))
         }
 
@@ -782,6 +810,10 @@ final class PlayScene {
             if things[i].kind != .obstacle || things[i].ob != .spire {
                 // wind from tension pushes them up and down, so they're harder to meet
                 things[i].y = cl(things[i].y + gust * 0.05 * dt * sin(t * 0.8 + things[i].seed * 6), 0.16, 0.64)
+            }
+            // anything still low when the Buddha comes in rises gently over him
+            if let c = ceilY, things[i].y > c, things[i].ob != .spire {
+                things[i].y += (c - things[i].y) * min(1, dt / 0.8)
             }
             switch things[i].kind {
             case .lantern:
@@ -834,6 +866,15 @@ final class PlayScene {
                 pushY += dy / d * pen
             }
         }
+        // Koh Samui: the balloon rises over the Buddha, never across his face
+        if let z = statueZone {
+            let left = Double(z.minX) * w, right = Double(z.maxX) * w, top = Double(z.minY) * h
+            let free = by + statueLift          // where it would be without the lift
+            let want = (bx + 1.6 * R > left && bx - 1.6 * R < right) ? max(0, free + 1.9 * R - top) : 0
+            statueLift += (want - statueLift) * min(1, dt / 0.3)
+        } else {
+            statueLift *= exp(-dt / 0.4)
+        }
         // the grass: the basket can't go below it
         let bottom = by + 1.9 * R, gy = Place.ground * h + 4
         if bottom > gy { pushY -= bottom - gy; hitSomething = true }
@@ -842,7 +883,7 @@ final class PlayScene {
             Soundscape.shared.bump()
         }
         bx = cx * w + pushX
-        by = cy * h + pushY
+        by = cy * h + pushY - statueLift
     }
 
     private func popBalloon(_ r: LevelRun, w: Double, h: Double) {
@@ -876,7 +917,7 @@ final class PlayScene {
 
     private func balloonWorld(_ ctx: inout GraphicsContext, size: CGSize, run: LevelRun?) {
         let place = run?.level.place ?? .bigSur
-        place.draw(&ctx, size: size, scroll: scroll, t: t)
+        place.draw(&ctx, size: size, scroll: scroll, t: t, progress: flightP)
         place.depth(&ctx, size: size, scroll: scroll, t: t)
     }
 
@@ -990,7 +1031,7 @@ final class PlayScene {
             }
         }
         // the balloon's shadow on the ground, smaller and fainter the higher it flies
-        do {
+        if statueZone == nil {
             let alt = cl((Place.ground * h - (by + 1.9 * R)) / (0.5 * h))
             let sw = R * 1.9 * (1 - 0.55 * alt), shh = R * 0.32 * (1 - 0.55 * alt)
             let sy = Place.ground * h + 0.05 * h

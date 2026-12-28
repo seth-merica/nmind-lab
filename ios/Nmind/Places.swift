@@ -48,7 +48,7 @@ enum Place: String, CaseIterable {
     // MARK: drawing
 
     /// The whole scene behind the balloon. `scroll` grows as you fly forward.
-    func draw(_ ctx: inout GraphicsContext, size: CGSize, scroll: Double, t: Double) {
+    func draw(_ ctx: inout GraphicsContext, size: CGSize, scroll: Double, t: Double, progress: Double = 0) {
         let w = Double(size.width), h = Double(size.height)
         // painted layers, where the art has been added to the app, in place of the drawn ones
         if self == .bigSur, PlaceArt.has("bigsur_sky") {
@@ -57,6 +57,10 @@ enum Place: String, CaseIterable {
         }
         if self == .stPete, PlaceArt.has("stpete_sky") {
             paintedStPete(&ctx, w: w, h: h, s: scroll, t: t)
+            return
+        }
+        if self == .kohSamui, PlaceArt.has("samui_sky") {
+            paintedSamui(&ctx, w: w, h: h, s: scroll, t: t, progress: progress)
             return
         }
         sky(&ctx, w: w, h: h, t: t, scroll: scroll)
@@ -99,7 +103,8 @@ enum Place: String, CaseIterable {
             let seed = Double(i)
             let depth = 0.35 + 0.65 * frac(seed * 0.618 + 0.21)            // 0.35 far, 1 nearer
             let x = loopX(frac(seed * 0.377 + 0.1) * 1.6, scroll + t * 0.006 * (1 + seed * 0.2), 0.02 + 0.04 * depth, 1.6, w)
-            let y = (0.22 + 0.38 * frac(seed * 0.83 + 0.4)) * h + 6 * sin(t * 0.3 + seed)
+            let lowest = self == .kohSamui ? 0.20 : 0.38       // over Koh Samui they stay high, clear of the Buddha
+            let y = (0.22 + lowest * frac(seed * 0.83 + 0.4)) * h + 6 * sin(t * 0.3 + seed)
             let r = m * 0.012 * (0.6 + 1.2 * depth)
             let (cr, cg, cb) = hues[i]
             let haze = night ? 0.35 : 0.45 * (1 - depth) + 0.15
@@ -129,6 +134,7 @@ enum Place: String, CaseIterable {
             }
         }
         let painted = (self == .bigSur && PlaceArt.has("bigsur_sky")) || (self == .stPete && PlaceArt.has("stpete_sky"))
+            || (self == .kohSamui && PlaceArt.has("samui_sky"))
         // haze where the land meets the sky
         if !painted {
             let hazeC = skyStops.last?.0 ?? .white
@@ -329,6 +335,69 @@ enum Place: String, CaseIterable {
             let x = 0.62 * w - 0.5 * mainW - s * 0.10 * w - lead
             if x + allW > 0 { ctx.draw(Image(uiImage: pier), in: CGRect(x: x, y: h - ph, width: allW, height: ph)) }
         }
+    }
+
+    /// Koh Samui from painted layers, back to front: the evening sky; the sea and the Ang Thong
+    /// islands drifting slowly together (easing to a stop, never repeating); Wat Phra Yai, the
+    /// Big Buddha, passing once from right to left through the middle and late part of the game;
+    /// and the lift-off beach, which slides away at the start. `progress` is how far through the
+    /// game you are, 0 to 1, and only ever goes forward.
+    private func paintedSamui(_ ctx: inout GraphicsContext, w: Double, h: Double, s: Double, t: Double, progress p: Double) {
+        let hz = Place.samuiHorizon * h
+        if let sky = PlaceArt.image("samui_sky") {
+            // fills to just past the horizon, its bottom on the horizon
+            let ia = Double(sky.size.width / max(1, sky.size.height))
+            let areaH = hz + 0.02 * h
+            var dw = w, dh = w / ia
+            if dh < areaH { dh = areaH; dw = dh * ia }
+            ctx.draw(Image(uiImage: sky), in: CGRect(x: (w - dw) / 2, y: areaH - dh, width: dw, height: dh))
+        }
+        // the islands strip: 404 of its rows would be 0.24 of the screen; horizon at row 233
+        let k = 0.24 * h / 404
+        let stripW = 3052 * k
+        let maxOff = max(0, stripW - w)
+        let ox = maxOff * (1 - exp(-s * 0.02))
+        if let sea = PlaceArt.image("samui_sea") {
+            let top = hz + 17 * k - 1
+            ctx.draw(Image(uiImage: sea), in: CGRect(x: -ox, y: top, width: stripW, height: h - top + 2))
+        }
+        if let isl = PlaceArt.image("samui_islands") {
+            ctx.draw(Image(uiImage: isl), in: CGRect(x: -ox, y: hz - 233 * k, width: stripW, height: 253 * k))
+        }
+        let lm = Place.samuiLandmarkFrame(w: w, h: h, progress: p)
+        if Double(lm.maxX) > 0 && Double(lm.minX) < w, let img = PlaceArt.image("samui_landmark") {
+            ctx.draw(Image(uiImage: img), in: lm)
+        }
+        if let beach = PlaceArt.image("samui_beach") {
+            // its left end is cut, so it starts past the left edge and only ever moves left. Its
+            // sand sits on the balloon's ground line, and its own water fades into the sea below.
+            let bh = 0.50 * h, bw = bh * 1.5
+            let x = -0.07 * w - s * 0.20 * w
+            let bottom = (Place.ground + 0.02) * h + 0.08 * bh
+            if x + bw > 0 { ctx.draw(Image(uiImage: beach), in: CGRect(x: x, y: bottom - bh, width: bw, height: bh)) }
+        }
+    }
+
+    static let samuiHorizon = 0.77
+
+    /// Where the temple island sits on screen: 0.44 of the screen tall, its waterline at 0.855,
+    /// crossing from just off the right edge at 12% of the way through the game to just off the
+    /// left at 88%.
+    static func samuiLandmarkFrame(w: Double, h: Double, progress p: Double) -> CGRect {
+        let k = 0.44 * h / 1024
+        let lw = 1536 * k, lh = 1024 * k
+        let u = min(1, max(0, (p - 0.12) / 0.76))
+        let x = w * 1.15 - u * (w * 1.15 + lw + 20)
+        return CGRect(x: x, y: 0.855 * h - 873 * k, width: lw, height: lh)
+    }
+
+    /// The Buddha himself, with his halo wheel and arms, on screen; nil while he isn't. Out of
+    /// respect, lanterns, gates, birds, kites, popping, text and the balloon keep clear of him.
+    static func samuiStatue(w: Double, h: Double, progress p: Double) -> CGRect? {
+        let f = samuiLandmarkFrame(w: w, h: h, progress: p)
+        let k = f.height / 1024
+        let r = CGRect(x: Double(f.minX) + 880 * k, y: Double(f.minY) + 225 * k, width: 466 * k, height: 390 * k)
+        return Double(r.maxX) > 0 && Double(r.minX) < w ? r : nil
     }
 
     /// screen x of something that repeats every `period` screen widths and slides at `speed`

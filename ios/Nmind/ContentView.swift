@@ -4,7 +4,7 @@ import SwiftUI
 /// Shown on screen so you can tell which build is on the phone. Kept here, not in the Xcode
 /// project file, so updates never touch the file that holds your signing settings.
 enum AppInfo {
-    static let version = "0.41"
+    static let version = "0.42"
 }
 
 enum Palette {
@@ -38,6 +38,14 @@ final class DrawState {
     func band(running: Bool) -> (y: Double, dim: Bool) {
         guard running else { bandY = DrawState.bandLow; bandMoved = .distantPast; return (bandY, false) }
         let ty = play.targetY, near = 0.075 + play.reach
+        // Koh Samui: no text over the Big Buddha; the band waits up high until he has passed
+        if let z = play.statueZone, DrawState.bandLow > Double(z.minY) - 0.05 {
+            // up high; and if the balloon is up there too, higher still, clear of the very top
+            let up = abs(ty - DrawState.bandHigh) < near ? 0.18 : DrawState.bandHigh
+            if bandY != up && Date().timeIntervalSince(bandMoved) > 1.5 { bandY = up; bandMoved = Date() }
+            if bandY == DrawState.bandLow { bandY = up; bandMoved = Date() }
+            return (bandY, abs(ty - bandY) < near)
+        }
         let clash = abs(ty - bandY) < near
         if clash && Date().timeIntervalSince(bandMoved) > 2.5 {
             let other = bandY == DrawState.bandLow ? DrawState.bandHigh : DrawState.bandLow

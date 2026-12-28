@@ -136,7 +136,7 @@ enum Levels {
               intro: "Downtown St. Petersburg and the St. Pete Pier across the bay. Thread the balloon through the gates. Birds and kites only bump you here.", gates: 6,
               place: .stPete, obstacles: 5, key: "liftOff", game: .gates),
         Level(n: 7, chapter: 1, name: "Lantern Festival", mode: .balloon, minutes: 2, fill: 80, hold: 25, share: 0.75,
-              intro: "Koh Samui. Gather the floating lanterns. From here on, touching a kite or a bird pops the balloon.", lanterns: 8,
+              intro: "Koh Samui, out past the Ang Thong islands and the Big Buddha. Gather the floating lanterns. From here on, touching a kite or a bird pops the balloon.", lanterns: 8,
               place: .kohSamui, obstacles: 5, pops: true, key: "drift", game: .lanterns),
         Level(n: 8, chapter: 1, name: "Sea Breeze", mode: .balloon, minutes: 2.5, fill: 100, hold: 30, share: 0.75,
               intro: "Rio, past Sugarloaf. A sea breeze pushes the balloon around; steer against it. Tension makes it gust, so stay soft.", wind: true,
