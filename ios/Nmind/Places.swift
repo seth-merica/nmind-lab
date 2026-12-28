@@ -127,10 +127,10 @@ enum Place: String, CaseIterable {
         let painted = self == .bigSur && PlaceArt.has("bigsur_sky")
         // haze where the land meets the sky
         if !painted {
-        let hazeC = skyStops.last?.0 ?? .white
-        ctx.fill(Path(CGRect(x: 0, y: (Place.horizon - 0.08) * h, width: w, height: 0.14 * h)),
-                 with: .linearGradient(Gradient(colors: [hazeC.opacity(0), hazeC.opacity(night ? 0.10 : 0.22), hazeC.opacity(0)]),
-                                       startPoint: CGPoint(x: 0, y: (Place.horizon - 0.08) * h), endPoint: CGPoint(x: 0, y: (Place.horizon + 0.06) * h)))
+            let hazeC = skyStops.last?.0 ?? .white
+            ctx.fill(Path(CGRect(x: 0, y: (Place.horizon - 0.08) * h, width: w, height: 0.14 * h)),
+                     with: .linearGradient(Gradient(colors: [hazeC.opacity(0), hazeC.opacity(night ? 0.10 : 0.22), hazeC.opacity(0)]),
+                                           startPoint: CGPoint(x: 0, y: (Place.horizon - 0.08) * h), endPoint: CGPoint(x: 0, y: (Place.horizon + 0.06) * h)))
         }
         // the near layer: grasses and wildflowers on land, foam lines on water
         let landy = self == .bigSur || self == .cappadocia || self == .grandCanyon

@@ -339,8 +339,13 @@ final class FractalTree {
                     let tt = Double(j) / 8
                     let p = FractalTree.qpt(L.s[0], L.c[0], L.e[0], tt)
                     let (tx, ty) = FractalTree.qtan(L.s[0], L.c[0], L.e[0], tt)
-                    let w = (L.w0[0] + (L.w1[0] - L.w0[0]) * tt) * (1 + 0.55 * pow(max(0, 1 - tt / 0.22), 2))
-                    let q = CGPoint(x: Double(p.x) - ty * w * o + sin(tt * 9 + o * 5) * 0.8, y: Double(p.y) + tx * w * o)
+                    let taper: Double = L.w0[0] + (L.w1[0] - L.w0[0]) * tt
+                    let foot: Double = 1 + 0.55 * pow(max(0, 1 - tt / 0.22), 2)
+                    let w: Double = taper * foot
+                    let wiggle: Double = sin(tt * 9 + o * 5) * 0.8
+                    let qx: Double = Double(p.x) - ty * w * o + wiggle
+                    let qy: Double = Double(p.y) + tx * w * o
+                    let q = CGPoint(x: qx, y: qy)
                     if j == 0 { furrows.move(to: q) } else { furrows.addLine(to: q) }
                 }
             }

@@ -14,7 +14,13 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-15
+    # Two of GitHub's free Mac machines try at once, so a busy queue on one doesn't stop the
+    # check. Either passing means the code builds.
+    strategy:
+      fail-fast: false
+      matrix:
+        mac: [macos-15, macos-14]
+    runs-on: ${{ matrix.mac }}
     steps:
       - uses: actions/checkout@v4
       - name: Pick the newest Xcode
