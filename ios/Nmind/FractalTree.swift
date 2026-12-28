@@ -109,6 +109,7 @@ struct TreeLook {
     var snow = 0.0               // 0 to 1: snow along the branches
     var rootReach = 1.0          // 0 to 1: how far the roots have spread
     var size = 1.0               // 0 to 1: the whole tree's size, from a seedling to fully grown
+    var fullness = 1.0           // how full the crown's leaf clusters are (the Grove fills them out)
 }
 
 /// The Grove's trees, one for each game, each a species you'd know at a glance.
@@ -182,7 +183,7 @@ enum TreeSpecies: String, CaseIterable {
             return p.blossoms
         case .maple:
             switch p {
-            case .sakura: return [(0.78, 0.10, 0.10), (0.88, 0.22, 0.14), (0.62, 0.06, 0.10)]
+            case .sakura: return [(0.88, 0.18, 0.12), (0.96, 0.34, 0.16), (0.76, 0.12, 0.12)]
             case .emerald: return [(0.32, 0.58, 0.22), (0.44, 0.68, 0.26), (0.26, 0.48, 0.18)]
             case .autumn: return [(0.95, 0.45, 0.10), (0.98, 0.65, 0.15), (0.85, 0.28, 0.08)]
             case .moonlight: return [(0.42, 0.10, 0.22), (0.52, 0.14, 0.28), (0.34, 0.08, 0.18)]
@@ -554,7 +555,7 @@ final class FractalTree {
 
         let overlay = look.overlay ?? style.overlay
         let showLeaves = overlay != .none && look.leafAmount > 0.01
-        let R = scale * clusterR
+        let R = scale * clusterR * look.fullness
         if showLeaves { drawClusters(&ctx, L: L, back: true, overlay: overlay, palette: pal, look: look, R: R) }
 
         // limbs, as smooth curves, from the furthest to the nearest; further ones are hazier

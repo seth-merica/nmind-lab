@@ -241,8 +241,8 @@ final class PlayScene {
         if mode == .balloon, let place = run?.level.place {
             let w = max(1, Double(sz.width)), h = max(1, Double(sz.height))
             // from just before it comes in at the right to just after it leaves at the left
-            let ahead = place.keepClear(w: w, h: h, progress: min(1, flightP + 0.06))
-            let now = place.keepClear(w: w, h: h, progress: flightP)
+            let ahead = place.keepClear(w: w, h: h, progress: min(1, flightP + 0.06), scroll: scroll)
+            let now = place.keepClear(w: w, h: h, progress: flightP, scroll: scroll)
             if let a = now ?? ahead {
                 let b = (now != nil && ahead != nil) ? now!.union(ahead!) : a
                 statueZone = CGRect(x: Double(b.minX) / w - 0.10, y: Double(b.minY) / h - 0.07,
@@ -297,7 +297,7 @@ final class PlayScene {
         guard engine.running && !engine.calibrating else { Scene3D.shared.off(); return }
         // the 3D layer shows only what this frame hands it
         if mode != .heart { Scene3D.shared.setHeart(Heart3DState()) }
-        if mode != .balloon { Scene3D.shared.setBalloon(Balloon3DState()) }
+        if mode != .balloon { Scene3D.shared.setBalloon(Balloon3DState()); Scene3D.shared.setLead(Balloon3DState()) }
         let live = engine.live
         let h = max(1, Double(size.height)), m = Double(min(size.width, size.height))
         switch mode {
@@ -1023,14 +1023,11 @@ final class PlayScene {
                 ctx.stroke(l, with: .color(Color.white.opacity(0.28 * abs(breeze))), style: StrokeStyle(lineWidth: 1.4, lineCap: .round))
             }
         }
-        // the lead balloon, a little smaller, in sunset colours
+        // the lead balloon, a little smaller, in sunset colours: a real 3D balloon like yours
         if run?.level.game == .follow && aloft {
             let a = smooth((t - liftedAt) / 1.5)
-            var g = ctx
-            g.opacity = a
-            g.translateBy(x: leadX * w, y: leadY * h + sin(t * 0.8 + 1) * R * 0.05)
-            g.scaleBy(x: 0.8, y: 0.8)
-            drawBalloon(&g, R: R, lead: true)
+            Scene3D.shared.setLead(Balloon3DState(on: true, x: leadX * w, y: leadY * h + sin(t * 0.8 + 1) * R * 0.05, R: R * 0.8,
+                                                  tilt: 0.04 * sin(t * 0.4), heat: 0.7, appear: a, light: place.balloonLight))
             if near {
                 ctx.stroke(Path(ellipseIn: CGRect(x: leadX * w - R * 1.6, y: leadY * h - R * 1.4, width: R * 3.2, height: R * 3.4)),
                            with: .color(FocusColor.color(1, opacity: 0.25)), lineWidth: 1.5)
@@ -1051,10 +1048,12 @@ final class PlayScene {
         let appear = pt < 2.5 ? 0 : smooth((pt - 2.5) / 0.8)
         let c = CGPoint(x: bx, y: by + (aloft || liftShown > 0.05 ? sin(t * 0.9) * R * 0.04 : 0))
         FocusColor.ring(&ctx, at: c, radius: R * 1.55, F: run?.won == true ? 1 : live.F, fill: fillShown, glow: 0.06)
-        let in3D = place == .bigSur
+        // every place's balloon is the real 3D one, lit to match the place's light
+        let in3D = true
+        if !(run?.level.game == .follow && aloft) { Scene3D.shared.setLead(Balloon3DState()) }
         Scene3D.shared.setBalloon(Balloon3DState(on: in3D, x: Double(c.x), y: Double(c.y), R: R,
                                                  tilt: lean + (aloft ? 0.05 * speed : 0) + gust * 0.08 * sin(t * 1.3),
-                                                 heat: heat, appear: appear))
+                                                 heat: heat, appear: appear, light: place.balloonLight))
         if appear > 0.01 && !in3D {
             var g = ctx
             g.opacity = appear
@@ -1627,6 +1626,8 @@ final class PlayScene {
         // 2 and 3. the seedling, then the tree, growing with its own foliage
         if gp >= PlayScene.gatherEnd {
             var look = TreeLook(grow: treeGrowShown, wind: treeWind)
+            // full foliage: fuller clusters than the start screen's tree, the cherry fullest in bloom
+            look.fullness = game == .blossom ? 1.4 : (game == .seedling ? 1.15 : 1.3)
             // a seedling is small; it reaches full size as it grows
             let toFull = pow(smooth(cl((gp - 0.18) / 0.72)), 0.9)
             look.size = 0.06 + 0.16 * sproutT + 0.78 * toFull
@@ -1841,46 +1842,60 @@ final class PlayScene {
         }
     }
 
-    /// The tree's foliage leaving it: each leaf starts at a branch tip on the screen's plane and
-    /// most fly out toward you, so they grow as they come and pass the camera, large and soft.
+    /// The tree's foliage leaving it. Each leaf starts somewhere across the whole crown, on the
+    /// screen's plane, and most fly out toward you in every direction, growing as they come; a few
+    /// are aimed to pass close, large and soft, across the middle of the screen.
     private func launchFlyers(game: Game, w: Double, h: Double) {
         let calm = reduceMotion
-        let n = calm ? 60 : (game == .blossom ? 240 : 190)
+        let n = calm ? 60 : (game == .blossom ? 230 : 180)
         let tips = tree.tips.filter { $0 < tree.ends.count }
         guard !tips.isEmpty else { return }
         let cols = flyColors(game).count
-        let crown = CGPoint(x: Double(treeOrigin.x), y: Double(treeOrigin.y) - tree.lastScale * 1.4)
+        let crown = flyCenter
         let shape: Int
         switch game {
-        case .seedling: shape = 0        // redwood needle sprays
-        case .stillwind: shape = 1       // long narrow dragon blood leaves
-        case .blossom: shape = 2         // cherry petals
-        case .seasons: shape = 3         // five-pointed maple leaves
-        default: shape = 4               // the fig's big glossy ovals
+        case .seedling: shape = 0        // flat redwood sprays
+        case .stillwind: shape = 1       // sword-shaped dragon blood leaves
+        case .blossom: shape = 2         // notched cherry petals
+        case .seasons: shape = 3         // lobed maple leaves on their stems
+        default: shape = 4               // broad fig leaves
+        }
+        let base: Double
+        switch game {
+        case .blossom: base = 6.5
+        case .roots: base = 11
+        case .seasons: base = 9
+        case .stillwind: base = 10
+        default: base = 9
         }
         flyers = []
         flyers.reserveCapacity(n)
         for i in 0..<n {
-            let tp = tree.ends[tips[i % tips.count]]
-            let px = Double(tp.x) + Double.random(in: -8...8), py = Double(tp.y) + Double.random(in: -8...8)
+            let tp = tree.ends[tips[(i * 7919) % tips.count]]
+            let px = Double(tp.x) + Double.random(in: -10...10), py = Double(tp.y) + Double.random(in: -10...10)
             let ox = px - Double(crown.x), oy = py - Double(crown.y)
             let d = max(1, hypot(ox, oy))
-            let out = Double.random(in: 40...140) * (calm ? 0.4 : 1)
-            var vx = ox / d * out, vy = oy / d * out - Double.random(in: 10...50)
-            if game == .stillwind {
-                // the last breath of wind turns them in a spiral
-                vx += -oy / d * 90; vy += ox / d * 90
-            }
-            if game == .roots { vy -= 60 }         // carried up on the light from the roots
-            let toward = calm ? Double.random(in: -0.06...0.02) : (i % 5 == 0 ? Double.random(in: 0.02...0.15) : -Double.random(in: 0.25...0.75))
-            let sz = (game == .blossom ? 5.0 : (game == .roots ? 9.0 : 7.0)) * Double.random(in: 0.7...1.3)
-            flyers.append(Leaf3D(x: px, y: py, z: Double.random(in: 0.95...1.1), vx: vx, vy: vy, vz: toward,
-                                 rot: Double.random(in: 0...6.28), vr: Double.random(in: -2.5...2.5),
-                                 flip: Double.random(in: 0...6.28), vflip: Double.random(in: 1.5...4.5),
-                                 size: sz, color: Int.random(in: 0..<cols), shape: shape))
+            let close = !calm && i % 16 == 0           // the few that pass right by you
+            let out = (close ? Double.random(in: 5...25) : Double.random(in: 30...120)) * (calm ? 0.45 : 1)
+            var vx = ox / d * out, vy = oy / d * out - Double.random(in: 0...30)
+            if game == .stillwind { vx += -oy / d * 80; vy += ox / d * 80 }     // the last breath of wind turns them
+            if game == .roots { vy -= 50 }                                       // carried up on the light from the roots
+            let vz: Double
+            if calm { vz = Double.random(in: -0.05...0.02) }
+            else if close { vz = -Double.random(in: 0.55...0.75) }
+            else if i % 6 == 0 { vz = Double.random(in: 0.03...0.14) }          // some drift back into the distance
+            else { vz = -Double.random(in: 0.18...0.55) }
+            let startX = close ? Double(crown.x) + ox * 0.25 : px, startY = close ? Double(crown.y) + oy * 0.25 : py
+            flyers.append(Leaf3D(x: startX, y: startY, z: Double.random(in: 0.96...1.08), vx: vx, vy: vy, vz: vz,
+                                 rot: Double.random(in: 0...6.28), vr: Double.random(in: -1.6...1.6),
+                                 flip: Double.random(in: 0...6.28), vflip: Double.random(in: 1.2...3.6) * (Bool.random() ? 1 : -1),
+                                 size: base * Double.random(in: 0.75...1.25), color: Int.random(in: 0..<cols), shape: shape))
         }
         flyLast = t
     }
+
+    /// where the leaves fly out from, and where the view looks: the middle of the crown
+    private var flyCenter: CGPoint { CGPoint(x: Double(treeOrigin.x), y: Double(treeOrigin.y) - tree.lastScale * 1.4) }
 
     private func flyColors(_ game: Game) -> [TreePalette.RGB] {
         switch game {
@@ -1892,7 +1907,7 @@ final class PlayScene {
 
     private func drawRelease(_ ctx: inout GraphicsContext, w: Double, h: Double, m: Double, since: Double, game: Game) {
         // one soft swell of light from the crown: up over 0.7 s, down over 1.6 s; never a flash
-        let crown = CGPoint(x: Double(treeOrigin.x), y: Double(treeOrigin.y) - tree.lastScale * 1.4)
+        let crown = flyCenter
         let swell = since < 0.7 ? smooth(since / 0.7) : max(0, 1 - (since - 0.7) / 1.6)
         if swell > 0.01 {
             let rr = tree.lastScale * (1.6 + 2.2 * cl(since / 1.8))
@@ -1901,12 +1916,12 @@ final class PlayScene {
                      with: .radialGradient(Gradient(colors: [Color(red: 1, green: 0.96, blue: 0.84).opacity(a), Color(red: 1, green: 0.85, blue: 0.6).opacity(a * 0.35), .clear]),
                                            center: crown, startRadius: 0, endRadius: rr))
         }
-        // move the leaves
+        // move the leaves: drag, a little gravity, tumbling
         let dt = min(0.05, max(0, t - flyLast))
         flyLast = t
-        let gravity = reduceMotion ? 18.0 : 34.0
+        let gravity = reduceMotion ? 16.0 : 26.0
         for i in flyers.indices {
-            flyers[i].vx *= 1 - 0.35 * dt
+            flyers[i].vx *= 1 - 0.30 * dt
             flyers[i].vy += gravity * dt
             flyers[i].x += flyers[i].vx * dt
             flyers[i].y += flyers[i].vy * dt
@@ -1914,73 +1929,133 @@ final class PlayScene {
             flyers[i].rot += flyers[i].vr * dt
             flyers[i].flip += flyers[i].vflip * dt
         }
-        flyers.removeAll { $0.z < 0.12 || $0.y > h * 1.4 }
-        // far first, so the near ones pass in front
-        let vp = CGPoint(x: w / 2, y: h * 0.45)
+        flyers.removeAll { $0.z < 0.07 || $0.y > h * 1.6 }
+        // far first, so the near ones pass in front; the view looks into the crown
+        let vp = crown
         let cols = flyColors(game)
         let order = flyers.indices.sorted { flyers[$0].z > flyers[$1].z }
-        let fade = cl(1 - (since - 3.4) / 1.2)
+        let fade = cl(1 - (since - 3.5) / 1.2)
         for i in order {
             let f = flyers[i]
             let iz = 1 / f.z
             let sx = Double(vp.x) + (f.x - Double(vp.x)) * iz
             let sy = Double(vp.y) + (f.y - Double(vp.y)) * iz
             let s = f.size * iz
-            guard sx > -s * 3 && sx < w + s * 3 && sy > -s * 3 && sy < h + s * 3 else { continue }
-            let c = cols[f.color % cols.count]
-            let col = Color(red: c.0, green: c.1, blue: c.2)
-            // close to the camera a leaf is out of focus: larger, softer, fainter
-            let nearK = cl((0.45 - f.z) / 0.33)
-            let alpha = (0.95 - 0.55 * nearK) * fade
-            let tumble = 0.25 + 0.75 * abs(cos(f.flip))      // turning edge-on as it tumbles
-            var g = ctx
-            g.translateBy(x: sx, y: sy)
-            g.rotate(by: .radians(f.rot))
-            g.scaleBy(x: 1, y: tumble)
-            if nearK > 0.05 {
-                let rr = s * 1.4
-                g.fill(Path(ellipseIn: CGRect(x: -rr, y: -rr * 0.6, width: rr * 2, height: rr * 1.2)),
-                       with: .radialGradient(Gradient(colors: [col.opacity(alpha), col.opacity(alpha * 0.5), .clear]),
-                                             center: .zero, startRadius: 0, endRadius: rr))
-            } else {
-                g.fill(leafShape(f.shape, s), with: .color(col.opacity(alpha)))
-                if f.shape == 3 || f.shape == 4 {
-                    var rib = Path()
-                    rib.move(to: CGPoint(x: -s * 0.9, y: 0)); rib.addLine(to: CGPoint(x: s * 0.9, y: 0))
-                    g.stroke(rib, with: .color(Color.black.opacity(0.18 * alpha)), lineWidth: max(0.5, s * 0.06))
-                }
-            }
+            guard sx > -s * 2 && sx < w + s * 2 && sy > -s * 2 && sy < h + s * 2 else { continue }
+            drawFlyingLeaf(&ctx, f, at: CGPoint(x: sx, y: sy), size: s, cols: cols, fade: fade)
         }
     }
 
-    private func leafShape(_ shape: Int, _ s: Double) -> Path {
+    /// One leaf in flight: its shape turns edge-on and over as it tumbles, its face lit from the
+    /// upper left and its paler back showing when it turns over. Close to the camera it softens.
+    private func drawFlyingLeaf(_ ctx: inout GraphicsContext, _ f: Leaf3D, at p: CGPoint, size s: Double, cols: [TreePalette.RGB], fade: Double) {
+        let c = cols[f.color % cols.count]
+        let turn = cos(f.flip)                          // 1 face on, 0 edge on, -1 its back to you
+        let face = turn >= 0
+        let open = 0.18 + 0.82 * abs(turn)
+        // light: brighter as it faces up and left, the back paler and greyer
+        let lit = 0.62 + 0.38 * abs(turn) * (0.6 + 0.4 * cos(f.rot + 2.3))
+        var r = c.0 * lit, g = c.1 * lit, b = c.2 * lit
+        if !face { r = r * 0.78 + 0.16; g = g * 0.78 + 0.16; b = b * 0.78 + 0.14 }
+        let nearK = cl((0.42 - f.z) / 0.30)
+        let alpha = (0.96 - 0.42 * nearK) * fade
+        var gc = ctx
+        gc.translateBy(x: p.x, y: p.y)
+        gc.rotate(by: .radians(f.rot))
+        gc.scaleBy(x: 1, y: open * (face ? 1 : -1))
+        if nearK > 0.15 { gc.addFilter(.blur(radius: s * 0.05 * nearK)) }
+        let shape = leafPath(f.shape, s)
+        let lightC = Color(red: min(1, r * 1.18), green: min(1, g * 1.18), blue: min(1, b * 1.12))
+        let darkC = Color(red: r * 0.72, green: g * 0.72, blue: b * 0.76)
+        gc.fill(shape, with: .linearGradient(Gradient(colors: [lightC.opacity(alpha), darkC.opacity(alpha)]),
+                                             startPoint: CGPoint(x: -s * 0.6, y: -s * 0.6), endPoint: CGPoint(x: s * 0.6, y: s * 0.6)))
+        // veins, a stem, the twig of a spray
+        if s > 6 {
+            let vein = leafVeins(f.shape, s)
+            gc.stroke(vein, with: .color(Color(red: r * 0.55, green: g * 0.55, blue: b * 0.55).opacity(0.55 * alpha)),
+                      style: StrokeStyle(lineWidth: max(0.6, s * 0.035), lineCap: .round))
+        }
+    }
+
+    /// Leaf outlines, each about `s` long, the base at the left and the tip at the right.
+    private func leafPath(_ shape: Int, _ s: Double) -> Path {
         var p = Path()
         switch shape {
-        case 0:   // a short spray of redwood needles
-            for k in -2...2 {
-                let y = Double(k) * s * 0.22
-                p.addRoundedRect(in: CGRect(x: -s, y: y - s * 0.05, width: s * 2, height: s * 0.10), cornerSize: CGSize(width: s * 0.05, height: s * 0.05))
+        case 0:   // a flat redwood spray: a twig with short needles in two flat rows
+            p.addRoundedRect(in: CGRect(x: -s, y: -s * 0.025, width: s * 2, height: s * 0.05), cornerSize: CGSize(width: s * 0.02, height: s * 0.02))
+            for k in 0..<11 {
+                let x = -s * 0.85 + Double(k) * s * 0.17
+                let len = s * (0.34 - 0.018 * Double(k))
+                for side in [-1.0, 1.0] {
+                    var n = Path()
+                    n.move(to: CGPoint(x: x, y: 0))
+                    n.addQuadCurve(to: CGPoint(x: x + len * 0.45, y: side * len), control: CGPoint(x: x + len * 0.05, y: side * len * 0.6))
+                    n.addQuadCurve(to: CGPoint(x: x + s * 0.06, y: 0), control: CGPoint(x: x + len * 0.35, y: side * len * 0.4))
+                    n.closeSubpath()
+                    p.addPath(n)
+                }
             }
-        case 1:   // long and narrow
-            p.addEllipse(in: CGRect(x: -s * 1.4, y: -s * 0.18, width: s * 2.8, height: s * 0.36))
-        case 2:   // a petal, notched at the tip
-            p.move(to: CGPoint(x: -s, y: 0))
-            p.addQuadCurve(to: CGPoint(x: s * 0.9, y: -s * 0.12), control: CGPoint(x: 0, y: -s * 0.9))
-            p.addLine(to: CGPoint(x: s * 0.7, y: 0))
-            p.addLine(to: CGPoint(x: s * 0.9, y: s * 0.12))
-            p.addQuadCurve(to: CGPoint(x: -s, y: 0), control: CGPoint(x: 0, y: s * 0.9))
-        case 3:   // a maple leaf, five points
-            for k in 0..<10 {
-                let a = Double(k) / 10 * 2 * Double.pi - Double.pi / 2
-                let r = k % 2 == 0 ? s : s * 0.42
-                let pt = CGPoint(x: cos(a) * r, y: sin(a) * r)
-                if k == 0 { p.move(to: pt) } else { p.addLine(to: pt) }
-            }
+        case 1:   // a sword: long, stiff, tapering to a point, a little curved
+            p.move(to: CGPoint(x: -s * 1.5, y: 0))
+            p.addQuadCurve(to: CGPoint(x: s * 1.5, y: -s * 0.10), control: CGPoint(x: 0, y: -s * 0.32))
+            p.addQuadCurve(to: CGPoint(x: -s * 1.5, y: 0), control: CGPoint(x: 0, y: -s * 0.02))
             p.closeSubpath()
-        default:  // a big glossy oval
-            p.addEllipse(in: CGRect(x: -s, y: -s * 0.55, width: s * 2, height: s * 1.1))
+        case 2:   // a cherry petal, rounded, with the notch at its tip
+            p.move(to: CGPoint(x: -s * 0.8, y: 0))
+            p.addCurve(to: CGPoint(x: s * 0.75, y: -s * 0.18), control1: CGPoint(x: -s * 0.4, y: -s * 0.75), control2: CGPoint(x: s * 0.6, y: -s * 0.75))
+            p.addLine(to: CGPoint(x: s * 0.52, y: 0))
+            p.addLine(to: CGPoint(x: s * 0.75, y: s * 0.18))
+            p.addCurve(to: CGPoint(x: -s * 0.8, y: 0), control1: CGPoint(x: s * 0.6, y: s * 0.75), control2: CGPoint(x: -s * 0.4, y: s * 0.75))
+            p.closeSubpath()
+        case 3:   // a Japanese maple leaf: five to seven slender, toothed lobes spread like a hand
+            let lobes = 7
+            var pts: [CGPoint] = []
+            for k in 0...(lobes * 12) {
+                let u = Double(k) / Double(lobes * 12)
+                let a = -Double.pi * 0.95 + u * Double.pi * 1.9          // fanned open, the stem side left
+                let lobe = pow(abs(cos(u * Double.pi * Double(lobes))), 2.2)
+                let reach = 1.0 - 0.32 * pow(abs(u - 0.5) * 2, 2)       // the middle lobes longest
+                let tooth = 0.05 * sin(u * Double.pi * Double(lobes) * 6)
+                let rr = s * (0.22 + 0.78 * lobe * reach + tooth * lobe)
+                pts.append(CGPoint(x: cos(a) * rr, y: sin(a) * rr))
+            }
+            p.move(to: .zero)
+            for q in pts { p.addLine(to: q) }
+            p.closeSubpath()
+            p.addRoundedRect(in: CGRect(x: -s * 0.95, y: -s * 0.02, width: s * 0.95, height: s * 0.04), cornerSize: CGSize(width: s * 0.02, height: s * 0.02))
+        default:  // a broad fig leaf: a wide oval with a short point and a stem
+            p.move(to: CGPoint(x: -s * 0.85, y: 0))
+            p.addCurve(to: CGPoint(x: s * 1.0, y: 0), control1: CGPoint(x: -s * 0.75, y: -s * 0.78), control2: CGPoint(x: s * 0.55, y: -s * 0.70))
+            p.addCurve(to: CGPoint(x: -s * 0.85, y: 0), control1: CGPoint(x: s * 0.55, y: s * 0.70), control2: CGPoint(x: -s * 0.75, y: s * 0.78))
+            p.closeSubpath()
+            p.addRoundedRect(in: CGRect(x: -s * 1.2, y: -s * 0.025, width: s * 0.4, height: s * 0.05), cornerSize: CGSize(width: s * 0.02, height: s * 0.02))
         }
         return p
+    }
+
+    private func leafVeins(_ shape: Int, _ s: Double) -> Path {
+        var v = Path()
+        switch shape {
+        case 1:
+            v.move(to: CGPoint(x: -s * 1.4, y: -s * 0.02)); v.addQuadCurve(to: CGPoint(x: s * 1.4, y: -s * 0.09), control: CGPoint(x: 0, y: -s * 0.17))
+        case 2:
+            v.move(to: CGPoint(x: -s * 0.7, y: 0)); v.addLine(to: CGPoint(x: s * 0.3, y: 0))
+        case 3:
+            for k in 0..<7 {
+                let a = -Double.pi * 0.95 + (Double(k) + 0.5) / 7 * Double.pi * 1.9
+                v.move(to: .zero); v.addLine(to: CGPoint(x: cos(a) * s * 0.75, y: sin(a) * s * 0.75))
+            }
+        case 4:
+            v.move(to: CGPoint(x: -s * 0.8, y: 0)); v.addLine(to: CGPoint(x: s * 0.9, y: 0))
+            for k in 1...4 {
+                let x = -s * 0.6 + Double(k) * s * 0.3
+                v.move(to: CGPoint(x: x, y: 0)); v.addLine(to: CGPoint(x: x + s * 0.22, y: -s * 0.38))
+                v.move(to: CGPoint(x: x, y: 0)); v.addLine(to: CGPoint(x: x + s * 0.22, y: s * 0.38))
+            }
+        default:
+            break
+        }
+        return v
     }
 
     // MARK: sparks

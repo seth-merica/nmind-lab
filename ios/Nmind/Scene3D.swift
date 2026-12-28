@@ -25,6 +25,8 @@ struct Balloon3DState {
     var tilt = 0.0
     var heat = 0.0
     var appear = 1.0
+    /// the place's light: 0 clear daylight, 1 the last light after sunset
+    var light = 0.0
 }
 
 final class Scene3D: NSObject, SCNSceneRendererDelegate {
@@ -35,12 +37,15 @@ final class Scene3D: NSObject, SCNSceneRendererDelegate {
     private let lock = NSLock()
     private var heartState = Heart3DState()
     private var balloonState = Balloon3DState()
+    private var leadState = Balloon3DState()
     private var viewSize = CGSize(width: 440, height: 956)
 
     func setHeart(_ s: Heart3DState) { lock.lock(); heartState = s; lock.unlock() }
     func setBalloon(_ s: Balloon3DState) { lock.lock(); balloonState = s; lock.unlock() }
+    /// the lead balloon in Bay at Dusk: the same balloon in sunset colours
+    func setLead(_ s: Balloon3DState) { lock.lock(); leadState = s; lock.unlock() }
     func setSize(_ s: CGSize) { lock.lock(); viewSize = s; lock.unlock() }
-    func off() { lock.lock(); heartState.on = false; balloonState.on = false; lock.unlock() }
+    func off() { lock.lock(); heartState.on = false; balloonState.on = false; leadState.on = false; lock.unlock() }
 
     let scene = SCNScene()
     private let cameraNode = SCNNode()
@@ -73,6 +78,10 @@ final class Scene3D: NSObject, SCNSceneRendererDelegate {
     private let flame = SCNNode(), flameCone = SCNNode()
     private let envelopeMaterial = SCNMaterial()
     private let burnerLight = SCNNode()
+    // the lead balloon: a copy with its own envelope colours
+    private var lead = SCNNode()
+    private var leadEnvelope = SCNNode()
+    private let leadMaterial = SCNMaterial()
 
     private override init() {
         super.init()
@@ -95,8 +104,10 @@ final class Scene3D: NSObject, SCNSceneRendererDelegate {
 
         buildHeart()
         buildBalloon()
+        buildLead()
         heart.isHidden = true
         balloon.isHidden = true
+        lead.isHidden = true
     }
 
     /// The heart sits in the dark void, lit from the upper left; the balloon sits in daylight, with
@@ -235,6 +246,10 @@ final class Scene3D: NSObject, SCNSceneRendererDelegate {
         // the burner's light glowing through the lower fabric
         envelopeMaterial.emission.contents = Scene3D.ramp([.black, .black, .black, UIColor(red: 1, green: 0.55, blue: 0.22, alpha: 1)], vertical: true)
         envelopeMaterial.emission.intensity = 0
+        // soft creases down each gore and a little sheen, as real envelope fabric has
+        envelopeMaterial.normal.contents = Scene3D.foldNormals()
+        envelopeMaterial.normal.intensity = 0.55
+        envelopeMaterial.roughness.contents = 0.62
         env.materials = [envelopeMaterial]
         envelope.geometry = env
         balloon.addChildNode(envelope)
@@ -317,6 +332,52 @@ final class Scene3D: NSObject, SCNSceneRendererDelegate {
         balloon.addChildNode(burnerLight)
     }
 
+    /// The lead balloon: the same balloon, its envelope in sunset gores.
+    private func buildLead() {
+        lead = balloon.clone()
+        scene.rootNode.addChildNode(lead)
+        guard let env = lead.childNodes.first(where: { $0.geometry != nil && $0.childNodes.count == 1 }) ?? lead.childNodes.first,
+              let geo = env.geometry?.copy() as? SCNGeometry else { return }
+        leadMaterial.lightingModel = .physicallyBased
+        leadMaterial.diffuse.contents = Scene3D.goreImage(sunset: true)
+        leadMaterial.normal.contents = envelopeMaterial.normal.contents
+        leadMaterial.normal.intensity = 0.55
+        leadMaterial.roughness.contents = 0.62
+        leadMaterial.metalness.contents = 0.0
+        geo.materials = [leadMaterial]
+        env.geometry = geo
+        leadEnvelope = env
+    }
+
+    /// A normal map of soft vertical creases: each gore pulls a little at its load tapes and
+    /// ripples gently between them.
+    private static func foldNormals() -> UIImage {
+        let W = 512, H = 256
+        var px = [UInt8](repeating: 0, count: W * H * 4)
+        for y in 0..<H {
+            for x in 0..<W {
+                let u = Double(x) / Double(W) * 16                     // sixteen gores across
+                let ph = u - floor(u)
+                // the slope across the gore: a gentle bulge, with finer ripples near the tapes
+                var dx = 0.55 * cos(Double.pi * ph) * 0.5
+                dx += 0.18 * sin(ph * 2 * Double.pi * 3 + Double(y) * 0.05) * (1 - sin(Double.pi * ph))
+                let dy = 0.06 * sin(Double(y) / Double(H) * Double.pi * 12 + u * 1.7)
+                let n = simd_normalize(SIMD3<Double>(-dx, -dy, 1))
+                let i = (y * W + x) * 4
+                px[i] = UInt8(max(0, min(255, (n.x * 0.5 + 0.5) * 255)))
+                px[i + 1] = UInt8(max(0, min(255, (n.y * 0.5 + 0.5) * 255)))
+                px[i + 2] = UInt8(max(0, min(255, (n.z * 0.5 + 0.5) * 255)))
+                px[i + 3] = 255
+            }
+        }
+        let data = Data(px)
+        guard let provider = CGDataProvider(data: data as CFData),
+              let cg = CGImage(width: W, height: H, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: W * 4,
+                               space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
+                               provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent) else { return UIImage() }
+        return UIImage(cgImage: cg)
+    }
+
     private static func rod(from a: SCNVector3, to b: SCNVector3, radius: CGFloat, material: SCNMaterial) -> SCNNode {
         let len = CGFloat(sqrt(pow(b.x - a.x, 2) + pow(b.y - a.y, 2) + pow(b.z - a.z, 2)))
         let c = SCNCylinder(radius: radius, height: len)
@@ -332,12 +393,22 @@ final class Scene3D: NSObject, SCNSceneRendererDelegate {
 
     func renderer(_ renderer: SCNSceneRenderer, updateAtTime time: TimeInterval) {
         lock.lock()
-        let hs = heartState, bs = balloonState, size = viewSize
+        let hs = heartState, bs = balloonState, ls = leadState, size = viewSize
         lock.unlock()
         let W = Double(size.width), H = Double(size.height)
         cameraNode.camera?.orthographicScale = H / 2
         func world(_ x: Double, _ y: Double) -> SCNVector3 { SCNVector3(Float(x - W / 2), Float(H / 2 - y), 0) }
         if bs.on { setLook(balloon: true) } else if hs.on { setLook(balloon: false) }
+        if bs.on {
+            // the place's light: clear daylight, or the warm, low light of evening and dusk
+            let d = CGFloat(max(0, min(1, bs.light)))
+            key.light!.intensity = 1200 * (1 - 0.5 * d)
+            key.light!.color = UIColor(red: 1, green: 0.95 - 0.22 * d, blue: 0.86 - 0.26 * d, alpha: 1)
+            key.position = SCNVector3(1.0, Float(0.75 - 0.45 * d), 0.75)
+            ambient.light!.intensity = 420 * (1 - 0.15 * d)
+            ambient.light!.color = UIColor(red: 0.62 + 0.10 * d, green: 0.72 - 0.16 * d, blue: 0.90 - 0.02 * d, alpha: 1)
+            fill.light!.color = UIColor(red: 0.62 + 0.20 * d, green: 0.72 - 0.12 * d, blue: 0.95 - 0.05 * d, alpha: 1)
+        }
 
         heart.isHidden = !hs.on || hs.appear < 0.01 || hs.r < 1
         let dt = min(0.1, max(0, time - lastTime)); lastTime = time
@@ -411,6 +482,15 @@ final class Scene3D: NSObject, SCNSceneRendererDelegate {
             burnerLight.light?.intensity = CGFloat(80 + 900 * bs.heat)
             burnerLight.light?.attenuationStartDistance = CGFloat(bs.R * 0.3)
             burnerLight.light?.attenuationEndDistance = CGFloat(bs.R * 1.6)
+        }
+        lead.isHidden = !ls.on || ls.appear < 0.01 || ls.R < 1 || !bs.on
+        if !lead.isHidden {
+            lead.position = world(ls.x, ls.y)
+            let s = Float(ls.R)
+            lead.scale = SCNVector3(s, s, s)
+            lead.opacity = CGFloat(ls.appear)
+            lead.eulerAngles.z = Float(-ls.tilt)
+            leadEnvelope.eulerAngles.y = Float(time * 0.10 + 1.3)
         }
     }
 
@@ -615,12 +695,15 @@ final class Scene3D: NSObject, SCNSceneRendererDelegate {
 
     /// The envelope's fabric: sixteen gores in teal, gold and coral, darker load tapes between
     /// them, fine horizontal panel seams, a navy band near the mouth and a faint weave.
-    private static func goreImage() -> UIImage {
+    private static func goreImage(sunset: Bool = false) -> UIImage {
         UIGraphicsImageRenderer(size: CGSize(width: 2048, height: 1024)).image { ctx in
             let c = ctx.cgContext
             let W: CGFloat = 2048, H: CGFloat = 1024
-            let cols = [UIColor(red: 0.10, green: 0.58, blue: 0.64, alpha: 1), UIColor(red: 0.98, green: 0.76, blue: 0.30, alpha: 1),
-                        UIColor(red: 0.93, green: 0.40, blue: 0.38, alpha: 1), UIColor(red: 0.98, green: 0.76, blue: 0.30, alpha: 1)]
+            let cols = sunset
+                ? [UIColor(red: 0.88, green: 0.36, blue: 0.30, alpha: 1), UIColor(red: 0.98, green: 0.80, blue: 0.38, alpha: 1),
+                   UIColor(red: 0.52, green: 0.24, blue: 0.50, alpha: 1), UIColor(red: 0.98, green: 0.80, blue: 0.38, alpha: 1)]
+                : [UIColor(red: 0.10, green: 0.58, blue: 0.64, alpha: 1), UIColor(red: 0.98, green: 0.76, blue: 0.30, alpha: 1),
+                   UIColor(red: 0.93, green: 0.40, blue: 0.38, alpha: 1), UIColor(red: 0.98, green: 0.76, blue: 0.30, alpha: 1)]
             let n = 16
             let gw = W / CGFloat(n)
             for i in 0..<n {
