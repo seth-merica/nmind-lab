@@ -63,6 +63,10 @@ enum Place: String, CaseIterable {
             paintedSamui(&ctx, w: w, h: h, s: scroll, t: t, progress: progress)
             return
         }
+        if self == .rio, PlaceArt.has("rio_sky") {
+            paintedRio(&ctx, w: w, h: h, s: scroll, progress: progress)
+            return
+        }
         sky(&ctx, w: w, h: h, t: t, scroll: scroll)
         switch self {
         case .bigSur: bigSur(&ctx, w: w, h: h, s: scroll, t: t)
@@ -103,7 +107,7 @@ enum Place: String, CaseIterable {
             let seed = Double(i)
             let depth = 0.35 + 0.65 * frac(seed * 0.618 + 0.21)            // 0.35 far, 1 nearer
             let x = loopX(frac(seed * 0.377 + 0.1) * 1.6, scroll + t * 0.006 * (1 + seed * 0.2), 0.02 + 0.04 * depth, 1.6, w)
-            let lowest = self == .kohSamui ? 0.20 : 0.38       // over Koh Samui they stay high, clear of the Buddha
+            let lowest = self == .kohSamui || self == .rio ? 0.20 : 0.38   // high, clear of the Buddha and of Christ
             let y = (0.22 + lowest * frac(seed * 0.83 + 0.4)) * h + 6 * sin(t * 0.3 + seed)
             let r = m * 0.012 * (0.6 + 1.2 * depth)
             let (cr, cg, cb) = hues[i]
@@ -134,7 +138,7 @@ enum Place: String, CaseIterable {
             }
         }
         let painted = (self == .bigSur && PlaceArt.has("bigsur_sky")) || (self == .stPete && PlaceArt.has("stpete_sky"))
-            || (self == .kohSamui && PlaceArt.has("samui_sky"))
+            || (self == .kohSamui && PlaceArt.has("samui_sky")) || (self == .rio && PlaceArt.has("rio_sky"))
         // haze where the land meets the sky
         if !painted {
             let hazeC = skyStops.last?.0 ?? .white
@@ -380,6 +384,64 @@ enum Place: String, CaseIterable {
 
     static let samuiHorizon = 0.77
 
+    /// Rio from painted layers, back to front: the clear morning sky; the sea and the far strip
+    /// (Sugarloaf with its cable car, then Dois Irmãos and Pedra da Gávea) drifting slowly
+    /// together, since the sea carries their reflections; Corcovado with Christ the Redeemer
+    /// passing once from right to left through the middle and late game; and Ipanema, the
+    /// lift-off beach, which slides away at the start.
+    private func paintedRio(_ ctx: inout GraphicsContext, w: Double, h: Double, s: Double, progress p: Double) {
+        let hz = 0.77 * h
+        if let sky = PlaceArt.image("rio_sky") {
+            let ia = Double(sky.size.width / max(1, sky.size.height))
+            let areaH = hz + 0.02 * h
+            var dw = w, dh = w / ia
+            if dh < areaH { dh = areaH; dw = dh * ia }
+            ctx.draw(Image(uiImage: sky), in: CGRect(x: (w - dw) / 2, y: areaH - dh, width: dw, height: dh))
+        }
+        // the far strip: 1912 of its rows would fill the screen; horizon at row 444
+        let k = h / 1912
+        let stripW = 3012 * k
+        let ox = max(0, stripW - w) * (1 - exp(-s * 0.02))
+        if let sea = PlaceArt.image("rio_sea") {
+            let top = hz + 12 * k
+            ctx.draw(Image(uiImage: sea), in: CGRect(x: -ox, y: top, width: stripW, height: h - top + 2))
+        }
+        if let far = PlaceArt.image("rio_far") {
+            ctx.draw(Image(uiImage: far), in: CGRect(x: -ox, y: hz - 444 * k, width: stripW, height: 464 * k))
+        }
+        let lm = Place.rioLandmarkFrame(w: w, h: h, progress: p)
+        if Double(lm.maxX) > 0 && Double(lm.minX) < w, let img = PlaceArt.image("rio_landmark") {
+            ctx.draw(Image(uiImage: img), in: lm)
+        }
+        if let beach = PlaceArt.image("rio_beach") {
+            // its left end is cut, so it starts past the left edge and only ever moves left; its
+            // sand sits on the balloon's ground line and its water fades into the sea below
+            let bh = 0.50 * h, bw = bh * 1.5
+            let x = -0.03 * w - s * 0.20 * w
+            let top = (Place.ground + 0.02) * h - bh * 835 / 1024
+            if x + bw > 0 { ctx.draw(Image(uiImage: beach), in: CGRect(x: x, y: top, width: bw, height: bh)) }
+        }
+    }
+
+    /// Corcovado on screen: 0.44 of the screen tall (a little smaller than the mock-up's 0.48, to
+    /// leave room above Christ for the balloon on the smallest iPhones), waterline at 0.855,
+    /// crossing from just off the right edge at 12% of the way through the game to off the left at 88%.
+    static func rioLandmarkFrame(w: Double, h: Double, progress p: Double) -> CGRect {
+        let k = 0.44 * h / 1024
+        let lw = 1536 * k, lh = 1024 * k
+        let u = min(1, max(0, (p - 0.12) / 0.76))
+        let x = w * 1.15 - u * (w * 1.15 + lw + 20)
+        return CGRect(x: x, y: 0.855 * h - 870 * k, width: lw, height: lh)
+    }
+
+    /// Christ the Redeemer himself, arms and pedestal, on screen; nil while he isn't.
+    static func rioStatue(w: Double, h: Double, progress p: Double) -> CGRect? {
+        let f = rioLandmarkFrame(w: w, h: h, progress: p)
+        let k = f.height / 1024
+        let r = CGRect(x: Double(f.minX) + 462 * k, y: Double(f.minY) + 86 * k, width: 244 * k, height: 270 * k)
+        return Double(r.maxX) > 0 && Double(r.minX) < w ? r : nil
+    }
+
     /// Where the temple island sits on screen: 0.44 of the screen tall, its waterline at 0.855,
     /// crossing from just off the right edge at 12% of the way through the game to just off the
     /// left at 88%.
@@ -398,6 +460,7 @@ enum Place: String, CaseIterable {
     func keepClear(w: Double, h: Double, progress p: Double) -> CGRect? {
         switch self {
         case .kohSamui: return PlaceArt.has("samui_sky") ? Place.samuiStatue(w: w, h: h, progress: p) : nil
+        case .rio: return PlaceArt.has("rio_sky") ? Place.rioStatue(w: w, h: h, progress: p) : nil
         default: return nil
         }
     }

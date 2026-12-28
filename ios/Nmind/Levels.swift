@@ -139,7 +139,7 @@ enum Levels {
               intro: "Koh Samui, out past the Ang Thong islands and the Big Buddha. Gather the floating lanterns. From here on, touching a kite or a bird pops the balloon.", lanterns: 8,
               place: .kohSamui, obstacles: 5, pops: true, key: "drift", game: .lanterns),
         Level(n: 8, chapter: 1, name: "Sea Breeze", mode: .balloon, minutes: 2.5, fill: 100, hold: 30, share: 0.75,
-              intro: "Rio, past Sugarloaf. A sea breeze pushes the balloon around; steer against it. Tension makes it gust, so stay soft.", wind: true,
+              intro: "Rio, from Ipanema past Sugarloaf and Christ the Redeemer. A sea breeze pushes the balloon around; steer against it. Tension makes it gust, so stay soft.", wind: true,
               place: .rio, obstacles: 6, pops: true, key: "seaBreeze", game: .wind),
         Level(n: 9, chapter: 1, name: "Golden Hour", mode: .balloon, minutes: 3, fill: 110, hold: 35, share: 0.6,
               intro: "Sunset over Manila Bay. A lead balloon shows the way. Fly beside it and follow where it goes.",
