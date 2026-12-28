@@ -14,12 +14,12 @@ permissions:
 
 jobs:
   build:
-    # Two of GitHub's free Mac machines try at once, so a busy queue on one doesn't stop the
-    # check. Either passing means the code builds.
+    # Two of GitHub's free Mac machines try at once, an Intel one and an Apple one, so a busy
+    # queue on one doesn't stop the check. Either passing means the code builds.
     strategy:
       fail-fast: false
       matrix:
-        mac: [macos-15, macos-26]
+        mac: [macos-15-intel, macos-15]
     runs-on: ${{ matrix.mac }}
     steps:
       - uses: actions/checkout@v4
