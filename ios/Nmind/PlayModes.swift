@@ -111,9 +111,9 @@ final class PlayScene {
     private var aloftTime = 0.0, nextSpawn = 0.0, nextObstacle = 0.0
     /// how far through the flight the painted world is, 0 to 1; it only goes forward
     private var flightP = 0.0
-    /// Koh Samui: the space around the Big Buddha, in 0 to 1 screen units, while he's on screen.
-    /// Out of respect nothing passes in front of him: lanterns, gates, birds, kites, sparks,
-    /// text and the balloon all keep out of it.
+    /// The space around a place's sacred landmark (the Big Buddha at Koh Samui), in 0 to 1
+    /// screen units, while it's on screen or about to be. Out of respect nothing passes in front
+    /// of it: lanterns, gates, birds, kites, sparks, text and the balloon all keep out.
     private(set) var statueZone: CGRect? = nil
     private var statueLift = 0.0
     private var spawnedLanterns = 0, spawnedGates = 0, spawnedObstacles = 0
@@ -237,11 +237,11 @@ final class PlayScene {
         if want >= 1 && fillShown > 0.985 { fillShown = 1 }
         flightP = max(flightP, run == nil ? 0 : fillShown)
         statueZone = nil
-        if mode == .balloon, run?.level.place == .kohSamui, PlaceArt.has("samui_sky") {
+        if mode == .balloon, let place = run?.level.place {
             let w = max(1, Double(sz.width)), h = max(1, Double(sz.height))
-            // from just before he comes in at the right to just after he leaves at the left
-            let ahead = Place.samuiStatue(w: w, h: h, progress: min(1, flightP + 0.06))
-            let now = Place.samuiStatue(w: w, h: h, progress: flightP)
+            // from just before it comes in at the right to just after it leaves at the left
+            let ahead = place.keepClear(w: w, h: h, progress: min(1, flightP + 0.06))
+            let now = place.keepClear(w: w, h: h, progress: flightP)
             if let a = now ?? ahead {
                 let b = (now != nil && ahead != nil) ? now!.union(ahead!) : a
                 statueZone = CGRect(x: Double(b.minX) / w - 0.10, y: Double(b.minY) / h - 0.07,
@@ -302,7 +302,8 @@ final class PlayScene {
         switch mode {
         case .balloon:
             let R = m * 0.11
-            targetY = (by + 0.42 * R) / h; reach = 1.5 * R / h
+            // the whole balloon: the top of its focus ring down to the basket
+            targetY = (by + 0.2 * R) / h; reach = 1.75 * R / h
         case .heart:
             targetY = cy; reach = (heartGame == .gather ? 0.17 : 0.27) * m / h
         case .tunnel:
@@ -776,7 +777,7 @@ final class PlayScene {
             if near && reading { r.followSeconds += dt }
         }
         // lanterns and gates float in from ahead, spaced over the flight
-        // Koh Samui: while the Buddha is near or on screen, everything stays above him
+        // while a sacred landmark is near or on screen, everything stays above it
         let ceilY = statueZone.map { Double($0.minY) - 0.06 }
         let total = lv.lanterns + lv.gates
         if total > 0 && spawnedLanterns + spawnedGates < total && aloftTime >= nextSpawn {
@@ -811,7 +812,7 @@ final class PlayScene {
                 // wind from tension pushes them up and down, so they're harder to meet
                 things[i].y = cl(things[i].y + gust * 0.05 * dt * sin(t * 0.8 + things[i].seed * 6), 0.16, 0.64)
             }
-            // anything still low when the Buddha comes in rises gently over him
+            // anything still low when the landmark comes in rises gently over it
             if let c = ceilY, things[i].y > c, things[i].ob != .spire {
                 things[i].y += (c - things[i].y) * min(1, dt / 0.8)
             }
@@ -866,7 +867,7 @@ final class PlayScene {
                 pushY += dy / d * pen
             }
         }
-        // Koh Samui: the balloon rises over the Buddha, never across his face
+        // the balloon rises over a sacred landmark, never across its face
         if let z = statueZone {
             let left = Double(z.minX) * w, right = Double(z.maxX) * w, top = Double(z.minY) * h
             let free = by + statueLift          // where it would be without the lift

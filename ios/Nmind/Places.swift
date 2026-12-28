@@ -391,8 +391,18 @@ enum Place: String, CaseIterable {
         return CGRect(x: x, y: 0.855 * h - 873 * k, width: lw, height: lh)
     }
 
-    /// The Buddha himself, with his halo wheel and arms, on screen; nil while he isn't. Out of
-    /// respect, lanterns, gates, birds, kites, popping, text and the balloon keep clear of him.
+    /// The sacred landmark of a place, on screen, that nothing may pass in front of or cover:
+    /// lanterns, gates, birds, kites, popping, sparks, text and the balloon all keep clear of it.
+    /// Koh Samui has the Big Buddha; Rio's Christ the Redeemer goes here next. nil when the place
+    /// has none, or it isn't on screen.
+    func keepClear(w: Double, h: Double, progress p: Double) -> CGRect? {
+        switch self {
+        case .kohSamui: return PlaceArt.has("samui_sky") ? Place.samuiStatue(w: w, h: h, progress: p) : nil
+        default: return nil
+        }
+    }
+
+    /// The Buddha himself, with his halo wheel and arms, on screen; nil while he isn't.
     static func samuiStatue(w: Double, h: Double, progress p: Double) -> CGRect? {
         let f = samuiLandmarkFrame(w: w, h: h, progress: p)
         let k = f.height / 1024

@@ -4,7 +4,7 @@ import SwiftUI
 /// Shown on screen so you can tell which build is on the phone. Kept here, not in the Xcode
 /// project file, so updates never touch the file that holds your signing settings.
 enum AppInfo {
-    static let version = "0.42"
+    static let version = "0.43"
 }
 
 enum Palette {
@@ -29,29 +29,36 @@ final class DrawState {
     private var last: Date?
     private var alpha = 0.85, sat = 0.8
 
-    // The message band sits below the target, or above it when the target is down there, so it
-    // never covers what you look at. It only moves once the target comes near, and stays put for
-    // a few seconds after a move so it doesn't chase the target around.
-    static let bandLow = 0.665, bandHigh = 0.33
+    // The message band never covers what you look at (the target, or the whole balloon with its
+    // focus ring) or a sacred landmark. It sits below the centre by choice, above it when the
+    // target is down there, and high up when both are taken; never at the centre or the very top
+    // or bottom. It moves as soon as the target comes near, then rests a moment so it doesn't
+    // chase the target around.
+    static let bandLow = 0.665, bandHigh = 0.33, bandTop = 0.18
     private(set) var bandY = DrawState.bandLow
     private var bandMoved = Date.distantPast
     func band(running: Bool) -> (y: Double, dim: Bool) {
         guard running else { bandY = DrawState.bandLow; bandMoved = .distantPast; return (bandY, false) }
-        let ty = play.targetY, near = 0.075 + play.reach
-        // Koh Samui: no text over the Big Buddha; the band waits up high until he has passed
-        if let z = play.statueZone, DrawState.bandLow > Double(z.minY) - 0.05 {
-            // up high; and if the balloon is up there too, higher still, clear of the very top
-            let up = abs(ty - DrawState.bandHigh) < near ? 0.18 : DrawState.bandHigh
-            if bandY != up && Date().timeIntervalSince(bandMoved) > 1.5 { bandY = up; bandMoved = Date() }
-            if bandY == DrawState.bandLow { bandY = up; bandMoved = Date() }
-            return (bandY, abs(ty - bandY) < near)
+        // the balloon's reach already takes in its whole focus ring, so it needs less margin
+        let balloon = mode == .balloon
+        let ty = play.targetY, near = (balloon ? 0.035 : 0.075) + play.reach
+        let zone = play.statueZone
+        func sacred(_ y: Double) -> Bool {
+            guard let z = zone else { return false }
+            return y > Double(z.minY) - 0.05 && y < Double(z.maxY) + 0.05
         }
-        let clash = abs(ty - bandY) < near
-        if clash && Date().timeIntervalSince(bandMoved) > 2.5 {
-            let other = bandY == DrawState.bandLow ? DrawState.bandHigh : DrawState.bandLow
-            if abs(ty - other) >= near || abs(ty - other) > abs(ty - bandY) {
-                bandY = other; bandMoved = Date()
-            }
+        func clear(_ y: Double, margin: Double) -> Bool { abs(ty - y) >= near + margin && !sacred(y) }
+        let spots = balloon ? [DrawState.bandLow, DrawState.bandHigh, DrawState.bandTop] : [DrawState.bandLow, DrawState.bandHigh]
+        let blocked = sacred(bandY)
+        if !clear(bandY, margin: 0) && (blocked || Date().timeIntervalSince(bandMoved) > 0.6) {
+            // the first clear spot in order of preference; if none is clear, the one farthest from the target
+            let pick = spots.first { clear($0, margin: 0.02) }
+                ?? spots.filter { !sacred($0) }.max { abs(ty - $0) < abs(ty - $1) } ?? DrawState.bandTop
+            if pick != bandY { bandY = pick; bandMoved = Date() }
+        } else if bandY != DrawState.bandLow && clear(DrawState.bandLow, margin: 0.06)
+                    && Date().timeIntervalSince(bandMoved) > 4 {
+            // back to its usual place once that has been clear for a while
+            bandY = DrawState.bandLow; bandMoved = Date()
         }
         return (bandY, abs(ty - bandY) < near)
     }
