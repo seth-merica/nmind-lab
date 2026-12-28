@@ -304,7 +304,7 @@ enum Place: String, CaseIterable {
     }
 
     /// St. Petersburg from painted layers: the sky fills the screen, downtown's skyline across the
-    /// bay drifts slowly (it never repeats: it eases to a stop at its far end), and the St. Pete
+    /// bay drifts across (it never repeats: it eases to a stop at its far end), and the St. Pete
     /// Pier passes once in front, faster, its promenade running on past both ends and easing away.
     private func paintedStPete(_ ctx: inout GraphicsContext, w: Double, h: Double, s: Double, t: Double) {
         if let sky = PlaceArt.image("stpete_sky") {
@@ -316,7 +316,9 @@ enum Place: String, CaseIterable {
             let fullH = picH * 2256 / 1396
             let fullW = fullH * Double(sk.size.width / max(1, sk.size.height))
             let maxOff = max(0, fullW - w)
-            let off = maxOff > 0 ? maxOff * (1 - exp(-s * 0.012 * w / maxOff)) : 0
+            // a normal game shows most of downtown: about 85% of the way across by the time you've
+            // flown 60, easing to a stop at the far end; still slower than the pier
+            let off = maxOff * (1 - exp(-s * 0.032))
             ctx.draw(Image(uiImage: sk), in: CGRect(x: -off, y: 0.835 * h - picH, width: fullW, height: fullH))
         }
         if let pier = PlaceArt.image("stpete_pier") {

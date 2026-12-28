@@ -289,6 +289,8 @@ final class FractalTree {
     /// the crown's reach when fully grown, in trunk lengths: to the side, and up
     private var reachX = 1.0, reachUp = 2.0
     private var clusterR = 0.1
+    /// runs of limbs that carry on from one to the next, drawn as one smooth curve each
+    private var chains: [[Int]] = []
 
     /// light falls from the upper left
     static let light = (-0.62, -0.78)
@@ -395,6 +397,22 @@ final class FractalTree {
         maxDepth = max(1, branches.map { $0.depth }.max() ?? 1)
         fullGrow = Double(maxDepth + 1)
         tips = branches.indices.filter { branches[$0].tip }
+        // chains: each limb carries on into its widest child, if that child is nearly as wide,
+        // so a trunk or a long limb is drawn as one smooth curve and not straight pieces
+        let n = branches.count
+        var kids = [[Int]](repeating: [], count: n)
+        for (i, b) in branches.enumerated() where b.parent >= 0 { kids[b.parent].append(i) }
+        var leader = [Int](repeating: -1, count: n)
+        for i in 0..<n {
+            if let best = kids[i].max(by: { branches[$0].width0 < branches[$1].width0 }),
+               branches[best].width0 >= branches[i].width1 * 0.72 { leader[i] = best }
+        }
+        chains = []
+        for i in 0..<n where branches[i].parent < 0 || leader[branches[i].parent] != i {
+            var c = [i], j = i
+            while leader[j] >= 0 { j = leader[j]; c.append(j) }
+            chains.append(c)
+        }
         // clusters of leaves, sprays or blossoms
         var lr = SeededRandom(1234 &+ style.seed)
         clusters = []
@@ -535,25 +553,46 @@ final class FractalTree {
         let R = scale * clusterR
         if showLeaves { drawClusters(&ctx, L: L, back: true, overlay: overlay, palette: pal, look: look, R: R) }
 
-        // limbs, from the furthest to the nearest; further ones are hazier
-        let order = branches.indices.filter { L.f[$0] > 0.001 }.sorted { L.z[$0] < L.z[$1] }
-        var bodies = [Path](repeating: Path(), count: 3), lits = bodies, shades = bodies
-        for i in order {
-            let w0 = L.w0[i], w1 = L.w1[i] * L.f[i] + L.w0[i] * (1 - L.f[i])
-            let haze = cl(-L.z[i] * 0.8)
-            let bucket = haze > 0.5 ? 0 : (haze > 0.15 ? 1 : 2)
-            FractalTree.limb(&bodies[bucket], &lits[bucket], &shades[bucket], s: L.s[i], c: L.c[i], e: L.e[i], w0: w0, w1: w1,
-                             flare: branches[i].parent < 0, bands: w0 > 0.8)
+        // limbs, as smooth curves, from the furthest to the nearest; further ones are hazier
+        let shown = chains.filter { L.f[$0[0]] > 0.001 }
+        let zOf: ([Int]) -> Double = { c in c.map { L.z[$0] }.reduce(0, +) / Double(c.count) }
+        let order = shown.sorted { zOf($0) < zOf($1) }
+        var bodies = [Path](repeating: Path(), count: 3), lits = bodies, shades = bodies, marks = bodies, ridges = bodies
+        for c in order {
+            var pts: [CGPoint] = [L.s[c[0]]], ws: [Double] = [L.w0[c[0]]]
+            for i in c {
+                guard L.f[i] > 0.001 else { break }
+                let w1 = L.w1[i] * L.f[i] + L.w0[i] * (1 - L.f[i])
+                pts.append(FractalTree.qpt(L.s[i], L.c[i], L.e[i], 0.5)); ws.append((ws.last! + w1) / 2)
+                pts.append(L.e[i]); ws.append(w1)
+            }
+            guard pts.count >= 3 else { continue }
+            let haze = cl(-zOf(c) * 0.8)
+            let k = haze > 0.5 ? 0 : (haze > 0.15 ? 1 : 2)
+            let isRoot = branches[c[0]].parent < 0
+            let samples = FractalTree.strand(&bodies[k], &lits[k], &shades[k], pts: pts, ws: ws,
+                                             flare: isRoot ? branches[c[0]].length * scale * 0.22 : 0, bands: ws[0] > 0.8)
+            if branches[c[0]].width0 > 0.45 && ws[0] > 2.5 { barkMarks(&marks[k], &ridges[k], samples: samples, seed: c[0]) }
         }
         let bark = species.bark, barkLit = species.barkLit
+        // shadows take the cool light of the sky, not black; light wraps softly round each limb
+        let sky: TreePalette.RGB = (0.42, 0.52, 0.68)
+        let ink: Color = species == .redwood ? Color(red: 0.16, green: 0.05, blue: 0.02) : Color(red: bark.0 * 0.45, green: bark.1 * 0.45, blue: bark.2 * 0.5)
         for k in 0..<3 {
             let haze = [0.75, 0.35, 0.0][k]
             let base: TreePalette.RGB = (bark.0 * (1 - 0.3 * haze), bark.1 * (1 - 0.3 * haze), bark.2 * (1 - 0.3 * haze))
             ctx.fill(bodies[k], with: .color(color(base)))
-            ctx.fill(shades[k], with: .color(Color.black.opacity(0.27)))
-            ctx.fill(lits[k], with: .color(color(barkLit, 1, 0.43 * (1 - 0.5 * haze))))
+            let shadeCol: TreePalette.RGB = (bark.0 * 0.5 + sky.0 * 0.32, bark.1 * 0.5 + sky.1 * 0.32, bark.2 * 0.5 + sky.2 * 0.32)
+            let body = bodies[k], lit = lits[k], shade = shades[k], mk = marks[k], rd = ridges[k]
+            ctx.drawLayer { l in
+                l.clip(to: body)
+                l.stroke(mk, with: .color(ink.opacity(0.38)), lineWidth: 1)
+                l.stroke(rd, with: .color(color(barkLit, 1.1, 0.20)), lineWidth: 0.8)
+                l.addFilter(.blur(radius: 1.4))
+                l.fill(shade, with: .color(color(shadeCol, 1, 0.62)))
+                l.fill(lit, with: .color(color(barkLit, 1, 0.42 * (1 - 0.5 * haze))))
+            }
         }
-        drawBark(&ctx, L: L)
         // roots: the fig's great buttresses, small flares on the others
         rootEnds = []
         if !branches.isEmpty {
@@ -571,13 +610,18 @@ final class FractalTree {
                 rootEnds.append(e)
             }
             ctx.fill(body, with: .color(color(bark)))
-            ctx.fill(lit, with: .color(color(barkLit, 1, 0.35)))
-            ctx.fill(shade, with: .color(Color.black.opacity(0.24)))
+            let rootShade: TreePalette.RGB = (bark.0 * 0.5 + 0.13, bark.1 * 0.5 + 0.17, bark.2 * 0.5 + 0.22)
+            ctx.drawLayer { l in
+                l.clip(to: body)
+                l.addFilter(.blur(radius: 1.4))
+                l.fill(shade, with: .color(color(rootShade, 1, 0.6)))
+                l.fill(lit, with: .color(color(barkLit, 1, 0.35)))
+            }
         }
         // snow along the tops of the bigger limbs
         if look.snow > 0.01 {
             var sn = Path()
-            for i in order where L.f[i] > 0.5 && branches[i].depth < maxDepth - 1 {
+            for i in branches.indices where L.f[i] > 0.5 && branches[i].depth < maxDepth - 1 {
                 sn.move(to: CGPoint(x: L.s[i].x, y: Double(L.s[i].y) - L.w0[i] * 0.7))
                 sn.addQuadCurve(to: CGPoint(x: L.e[i].x, y: Double(L.e[i].y) - L.w1[i] * 0.7),
                                 control: CGPoint(x: L.c[i].x, y: Double(L.c[i].y) - L.w0[i] * 0.7))
@@ -587,42 +631,108 @@ final class FractalTree {
         if showLeaves { drawClusters(&ctx, L: L, back: false, overlay: overlay, palette: pal, look: look, R: R) }
     }
 
-    /// Bark you can tell the species by: the redwood's deep red furrows, the cherry's horizontal
-    /// bands, the others' rough marks.
-    private func drawBark(_ ctx: inout GraphicsContext, L: Layout) {
-        var marks = Path()
-        for i in branches.indices where branches[i].width0 > 0.55 && L.f[i] > 0.5 {
-            let w0 = L.w0[i], w1 = L.w1[i]
-            switch species {
-            case .redwood:
-                for o in [-0.6, -0.25, 0.1, 0.45, 0.75] {
-                    marks.move(to: CGPoint(x: Double(L.s[i].x) + w0 * o, y: L.s[i].y))
-                    marks.addLine(to: CGPoint(x: Double(L.e[i].x) + w1 * o, y: L.e[i].y))
+    /// Bark you can tell the species by, following each limb's curve: the redwood's deep, long
+    /// furrows, the cherry's horizontal bands, a rough mottle on the others.
+    private func barkMarks(_ marks: inout Path, _ ridges: inout Path, samples: [(CGPoint, Double, Double, Double)], seed: Int) {
+        var rng = SeededRandom(UInt64(seed) &+ 77)
+        switch species {
+        case .redwood:
+            for _ in 0..<7 {
+                let o = rng.r(-0.8, 0.8), o2 = o + rng.r(0.06, 0.12)
+                for (j, sm) in samples.enumerated() {
+                    let (p, nx, ny, w) = sm
+                    let wig = sin(Double(j) * 0.9 + o * 9) * 0.25
+                    let q = CGPoint(x: Double(p.x) + nx * w * (o + wig * 0.1), y: Double(p.y) + ny * w * (o + wig * 0.1))
+                    let r = CGPoint(x: Double(p.x) + nx * w * o2, y: Double(p.y) + ny * w * o2)
+                    if j == 0 { marks.move(to: q); ridges.move(to: r) } else { marks.addLine(to: q); ridges.addLine(to: r) }
                 }
-            case .cherry:
-                for j in 0..<5 {
-                    let tt = (Double(j) + 0.5) / 5
-                    let p = FractalTree.qpt(L.s[i], L.c[i], L.e[i], tt)
-                    let w = w0 + (w1 - w0) * tt
-                    marks.move(to: CGPoint(x: Double(p.x) - w * 0.7, y: p.y))
-                    marks.addLine(to: CGPoint(x: Double(p.x) + w * 0.7, y: p.y))
+            }
+        case .cherry:
+            for (j, sm) in samples.enumerated() where j % 2 == 1 {
+                let (p, nx, ny, w) = sm
+                for _ in 0..<2 {
+                    let a = rng.r(-0.8, 0.3), len = rng.r(0.25, 0.55)
+                    let along = rng.r(-1.5, 1.5)
+                    let tx = ny, ty = -nx
+                    let px = Double(p.x) + tx * along, py = Double(p.y) + ty * along
+                    marks.move(to: CGPoint(x: px + nx * w * a, y: py + ny * w * a))
+                    marks.addLine(to: CGPoint(x: px + nx * w * (a + len), y: py + ny * w * (a + len)))
+                    ridges.move(to: CGPoint(x: px + nx * w * a + tx, y: py + ny * w * a + ty))
+                    ridges.addLine(to: CGPoint(x: px + nx * w * (a + len) + tx, y: py + ny * w * (a + len) + ty))
                 }
-            default:
-                for o in [-0.4, 0.3] {
-                    for j in 0...6 {
-                        let tt = Double(j) / 6
-                        let p = FractalTree.qpt(L.s[i], L.c[i], L.e[i], tt)
-                        let (tx, ty) = FractalTree.qtan(L.s[i], L.c[i], L.e[i], tt)
-                        let w = w0 + (w1 - w0) * tt
-                        let wig: Double = sin(tt * 11 + o * 7 + Double(i)) * 0.8
-                        let q = CGPoint(x: Double(p.x) - ty * w * o + wig, y: Double(p.y) + tx * w * o)
-                        if j == 0 { marks.move(to: q) } else { marks.addLine(to: q) }
+            }
+        default:
+            for sm in samples {
+                let (p, nx, ny, w) = sm
+                for _ in 0..<2 {
+                    let a = rng.r(-0.85, 0.85), len = rng.r(2, 5)
+                    let tx = ny, ty = -nx
+                    let px = Double(p.x) + nx * w * a, py = Double(p.y) + ny * w * a
+                    if rng.next() < 0.6 {
+                        marks.move(to: CGPoint(x: px, y: py)); marks.addLine(to: CGPoint(x: px + tx * len, y: py + ty * len))
+                    } else {
+                        ridges.move(to: CGPoint(x: px, y: py)); ridges.addLine(to: CGPoint(x: px + tx * len, y: py + ty * len))
                     }
                 }
             }
         }
-        let ink: Color = species == .redwood ? Color(red: 0.16, green: 0.05, blue: 0.02).opacity(0.45) : Color.black.opacity(0.26)
-        ctx.stroke(marks, with: .color(ink), lineWidth: 1)
+    }
+
+    /// A smooth limb through `pts` (a Catmull-Rom curve), tapering through `ws`, with its lit and
+    /// shaded bands; `flare` widens its foot over that many points of length. Returns its samples:
+    /// point, normal and half-width.
+    private static func strand(_ body: inout Path, _ lit: inout Path, _ shade: inout Path, pts: [CGPoint], ws: [Double],
+                               flare: Double, bands: Bool) -> [(CGPoint, Double, Double, Double)] {
+        let n = pts.count
+        var sp: [CGPoint] = [], sw: [Double] = []
+        let per = 3
+        for k in 0..<(n - 1) {
+            let p0 = pts[max(0, k - 1)], p1 = pts[k], p2 = pts[k + 1], p3 = pts[min(n - 1, k + 2)]
+            for j in 0..<per {
+                let t = Double(j) / Double(per), t2 = t * t, t3 = t2 * t
+                let ax: Double = 2 * Double(p1.x) + (Double(p2.x) - Double(p0.x)) * t
+                let bx: Double = (2 * Double(p0.x) - 5 * Double(p1.x) + 4 * Double(p2.x) - Double(p3.x)) * t2
+                let cx: Double = (3 * Double(p1.x) - Double(p0.x) - 3 * Double(p2.x) + Double(p3.x)) * t3
+                let ay: Double = 2 * Double(p1.y) + (Double(p2.y) - Double(p0.y)) * t
+                let by: Double = (2 * Double(p0.y) - 5 * Double(p1.y) + 4 * Double(p2.y) - Double(p3.y)) * t2
+                let cy: Double = (3 * Double(p1.y) - Double(p0.y) - 3 * Double(p2.y) + Double(p3.y)) * t3
+                sp.append(CGPoint(x: 0.5 * (ax + bx + cx), y: 0.5 * (ay + by + cy)))
+                sw.append(ws[k] + (ws[k + 1] - ws[k]) * t)
+            }
+        }
+        sp.append(pts[n - 1]); sw.append(ws[n - 1])
+        var out: [(CGPoint, Double, Double, Double)] = []
+        var left: [CGPoint] = [], right: [CGPoint] = []
+        var litA: [CGPoint] = [], litB: [CGPoint] = [], shA: [CGPoint] = [], shB: [CGPoint] = []
+        var dist = 0.0
+        for j in 0..<sp.count {
+            let a = sp[max(0, j - 1)], b = sp[min(sp.count - 1, j + 1)]
+            let dx = Double(b.x - a.x), dy = Double(b.y - a.y)
+            let l = max(1e-9, hypot(dx, dy))
+            let nx = -dy / l, ny = dx / l
+            if j > 0 { dist += hypot(Double(sp[j].x - sp[j - 1].x), Double(sp[j].y - sp[j - 1].y)) }
+            var w = sw[j]
+            if flare > 0 { w *= 1 + 0.55 * pow(max(0, 1 - dist / flare), 2) }
+            let side: Double = nx * light.0 + ny * light.1 > 0 ? 1 : -1
+            let px = Double(sp[j].x), py = Double(sp[j].y)
+            left.append(CGPoint(x: px + nx * w, y: py + ny * w))
+            right.append(CGPoint(x: px - nx * w, y: py - ny * w))
+            if bands {
+                litA.append(CGPoint(x: px + side * nx * w * 1.05, y: py + side * ny * w * 1.05))
+                litB.append(CGPoint(x: px + side * nx * w * 0.05, y: py + side * ny * w * 0.05))
+                shA.append(CGPoint(x: px - side * nx * w * 1.05, y: py - side * ny * w * 1.05))
+                shB.append(CGPoint(x: px - side * nx * w * 0.30, y: py - side * ny * w * 0.30))
+            }
+            out.append((sp[j], nx, ny, w))
+        }
+        body.addLines(left + right.reversed()); body.closeSubpath()
+        let e = sp[sp.count - 1], we = sw[sw.count - 1]
+        body.addEllipse(in: CGRect(x: Double(e.x) - we, y: Double(e.y) - we, width: we * 2, height: we * 2))
+        if bands {
+            lit.addLines(litA + litB.reversed()); lit.closeSubpath()
+            shade.addLines(shA + shB.reversed()); shade.closeSubpath()
+        }
+        return out
     }
 
     private func drawClusters(_ ctx: inout GraphicsContext, L: Layout, back: Bool, overlay: TreeOverlay, palette: TreePalette, look: TreeLook, R: Double) {
@@ -688,8 +798,15 @@ enum LeafSprites {
             let raw: Double = 0.5 + 1.6 * -(lx * FractalTree.light.0 + ly * FractalTree.light.1)
             return max(0.35, min(1.25, raw)) * (0.85 + 0.3 * cr) * (back ? 0.72 : 1)
         }
+        let tone = [0.92, 1.0, 1.06, 0.97][v % 4], warm = [-0.03, 0.0, 0.04, 0.015][v % 4]
+        let glows = species.foliage != .blossom
         func uiColor(_ c: TreePalette.RGB, _ l: Double, y: Double, alpha: Double = 0.94) -> UIColor? {
-            var r = c.0 * l, g = c.1 * l, b = c.2 * l
+            var r = (c.0 + warm) * l * tone, g = c.1 * l * tone, b = (c.2 - warm) * l * tone
+            if glows && l > 1.0 && !back {
+                // sun coming through the leaves at the lit edge of the clump
+                let k = min(0.3, (l - 1.0) * 1.2)
+                r = r * (1 - k) + 1.0 * k; g = g * (1 - k) + 0.95 * k; b = b * (1 - k) + 0.55 * k
+            }
             if back { r = r * 0.8 + 0.02; g = g * 0.8 + 0.02; b = b * 0.8 + 0.036 }
             if kind == .snow {
                 if y > 0.52 { return nil }
@@ -844,6 +961,13 @@ enum TreeSetting {
     /// season for the maple's garden: 0 spring, 1 summer, 2 autumn, 3 winter
     static func draw(_ ctx: inout GraphicsContext, size: CGSize, t: Double, species: TreeSpecies, season: Double = 1) {
         let w = Double(size.width), h = Double(size.height)
+        // a painted backdrop, where one has been added to the app (grove_redwood.png and so on;
+        // grove_maple_winter.png for the maple's winter), in place of the drawn one
+        let winter = species == .maple && season >= 2.9
+        if let art = PlaceArt.image(winter ? "grove_maple_winter" : "grove_\(species.rawValue)") ?? (winter ? PlaceArt.image("grove_maple") : nil) {
+            PlaceArt.fill(&ctx, art, in: CGRect(x: 0, y: 0, width: w, height: h))
+            return
+        }
         var r = SeededRandom(5)
         switch species {
         case .redwood:
@@ -968,7 +1092,8 @@ enum TreeSetting {
             ctx.fill(Path(CGRect(x: 0, y: 0, width: w, height: h)), with: .color(rgb(0.78, 0.81, 0.78, 0.43)))
             let gy = species.groundY - 0.06
             ctx.fill(Path(CGRect(x: 0, y: gy * h, width: w, height: h * (1 - gy))), with: .color(snow ? rgb(0.93, 0.94, 0.95) : rgb(0.25, 0.36, 0.19)))
-            let lx = w * 0.80, ly = h * (gy + 0.04), s = w * 0.05
+            // the stone lantern stands in front, to one side, where the maple's leaves don't hide it
+            let lx = w * 0.15, ly = h * (gy + 0.075), s = w * 0.045
             let stone = rgb(0.51, 0.50, 0.47)
             ctx.fill(Path(CGRect(x: lx - s * 0.25, y: ly - s * 1.6, width: s * 0.5, height: s * 1.6)), with: .color(stone))
             ctx.fill(Path(CGRect(x: lx - s * 0.6, y: ly - s * 2.4, width: s * 1.2, height: s * 0.8)), with: .color(stone))
