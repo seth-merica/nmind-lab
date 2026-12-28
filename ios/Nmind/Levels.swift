@@ -347,7 +347,9 @@ final class LevelStore: ObservableObject {
     private func keyFor(_ n: Int) -> String { Levels.level(n)?.key ?? "n\(n)" }
     func stars(_ n: Int) -> Int { best[keyFor(n)]?.stars ?? 0 }
     var totalStars: Int { Levels.all.reduce(0) { $0 + stars($1.n) } }
-    func unlocked(_ n: Int) -> Bool { devMode || n == 1 || stars(n - 1) > 0 }
+    /// open once the one before it is finished; a level you've already finished stays open even
+    /// when new levels are added ahead of it (the Grove came in before The Void)
+    func unlocked(_ n: Int) -> Bool { devMode || n == 1 || stars(n - 1) > 0 || stars(n) > 0 }
     /// the first level not yet finished, or the last one
     var nextUp: Int { Levels.all.first { stars($0.n) == 0 }?.n ?? Levels.all.count }
 
