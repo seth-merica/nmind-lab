@@ -358,15 +358,17 @@ final class Scene3D: NSObject, SCNSceneRendererDelegate {
             if let buf = pointBuffer {
                 let n = heartPoints.heart.count
                 let out = buf.contents().bindMemory(to: SIMD3<Float>.self, capacity: n)
-                let loose = 0.03 * (1 + 2 * (1 - g))
+                let loose: Float = 0.03 * (3 - 2 * g)
                 let t = Float(time)
                 heartPoints.heart.withUnsafeBufferPointer { H in
                     heartPoints.cloud.withUnsafeBufferPointer { C in
                         heartPoints.phase.withUnsafeBufferPointer { P in
                             for i in 0..<n {
                                 let ph = P[i]
-                                let a = t * (0.3 + 0.2 * ph) + ph * 6.283
-                                var q = H[i] * g + C[i] * (1 - g)
+                                let a: Float = t * (0.3 + 0.2 * ph) + ph * 6.283
+                                let hq: SIMD3<Float> = H[i] * g
+                                let cq: SIMD3<Float> = C[i] * (1 - g)
+                                var q: SIMD3<Float> = hq + cq
                                 q.x += cos(a) * loose
                                 q.z += sin(a) * loose
                                 q.y += sin(t * 0.7 + ph * 12) * 0.02
@@ -380,7 +382,7 @@ final class Scene3D: NSObject, SCNSceneRendererDelegate {
             halo.opacity = CGFloat(0.06 + 0.5 * gather) * CGFloat(0.9 + 0.1 * hs.pulse)
             // the lotus opens as you go deeper: the outer petals from a closed bud to nearly flat
             for (lift, ring) in lotusLifts {
-                let e = ring == 0 ? 1.30 + (0.42 - 1.30) * gather : 1.45 + (0.80 - 1.45) * gather
+                let e: Double = ring == 0 ? 1.30 - 0.88 * gather : 1.45 - 0.65 * gather
                 lift.eulerAngles.z = Float(e)
             }
             lotus.eulerAngles.y = Float(time * 0.04)
@@ -541,12 +543,12 @@ final class Scene3D: NSObject, SCNSceneRendererDelegate {
             let v = -1 + 2 * Double(y) / Double(h - 1)
             for x in 0..<w {
                 let u = Double(x) / Double(w - 1)
-                let rim = pow(max(0, (abs(v) - 0.70) / 0.30), 1.5)
-                let vein = exp(-pow(v / 0.05, 2)) * 0.30 * (1 - u)
-                let warm = exp(-u * 4.0) * 0.35
-                let fadeTip = max(0, min(1, (1 - u) / 0.15))
-                let body = 0.06
-                let k = min(1.0, (body + 0.95 * rim + vein + warm) * fadeTip)
+                let rim: Double = pow(max(0, (abs(v) - 0.70) / 0.30), 1.5)
+                let vein: Double = exp(-pow(v / 0.05, 2)) * 0.30 * (1 - u)
+                let warm: Double = exp(-u * 4.0) * 0.35
+                let fadeTip: Double = max(0, min(1, (1 - u) / 0.15))
+                let sum: Double = 0.06 + 0.95 * rim + vein + warm
+                let k: Double = min(1.0, sum * fadeTip)
                 let r = Double(br) * (1 - u) + Double(tr) * u
                 let g = Double(bg) * (1 - u) + Double(tg) * u
                 let b = Double(bb) * (1 - u) + Double(tb) * u
@@ -722,14 +724,24 @@ struct HeartPoints {
     /// A rounded heart, unit size: the classic curve eased toward a circle, most at the bottom,
     /// so it has no Valentine point.
     static func outline(steps: Int) -> [SIMD2<Float>] {
-        (0..<steps).map { i in
-            let a = Double(i) / Double(steps) * 2 * Double.pi
-            let hx = pow(sin(a), 3)
-            let hy = (13 * cos(a) - 5 * cos(2 * a) - 2 * cos(3 * a) - cos(4 * a) + 2.5) / 16
-            let ox = sin(a) * 0.95, oy = cos(a) * 0.95 - 0.05
-            let w = 0.22 + 0.45 * pow(max(0, -hy), 1.2)
-            return SIMD2<Float>(Float(hx * (1 - w) + ox * w), Float(hy * (1 - w) + oy * w))
+        var out: [SIMD2<Float>] = []
+        out.reserveCapacity(steps)
+        for i in 0..<steps {
+            let a: Double = Double(i) / Double(steps) * 2 * Double.pi
+            let hx: Double = pow(sin(a), 3)
+            var hy: Double = 13 * cos(a)
+            hy -= 5 * cos(2 * a)
+            hy -= 2 * cos(3 * a)
+            hy -= cos(4 * a)
+            hy = (hy + 2.5) / 16
+            let ox: Double = sin(a) * 0.95
+            let oy: Double = cos(a) * 0.95 - 0.05
+            let w: Double = 0.22 + 0.45 * pow(max(0, -hy), 1.2)
+            let x: Double = hx * (1 - w) + ox * w
+            let y: Double = hy * (1 - w) + oy * w
+            out.append(SIMD2<Float>(Float(x), Float(y)))
         }
+        return out
     }
 
     static func make(count n: Int) -> HeartPoints {
@@ -759,13 +771,23 @@ struct HeartPoints {
             let inward = min(1, sqrt(d) / 0.62)
             let thick = 0.48 * sqrt(1 - pow(1 - inward, 2))
             // most points sit near its surface, so it reads as a rounded, solid shape
-            let z = rng.next() < 0.62 ? (rng.next() < 0.5 ? -1.0 : 1.0) * thick * rng.r(0.85, 1.0) : rng.r(-1, 1) * thick
+            var z: Double
+            if rng.next() < 0.62 {
+                let sideSign: Double = rng.next() < 0.5 ? -1.0 : 1.0
+                z = sideSign * thick * rng.r(0.85, 1.0)
+            } else {
+                z = rng.r(-1, 1) * thick
+            }
             let h = SIMD3<Float>(Float(x), Float(y), Float(z))
             let spread = Float(rng.r(0.2, 0.8))
-            let c = SIMD3<Float>(Float(gauss() * 0.55), Float(gauss() * 0.55), Float(gauss() * 0.33)) + h * spread
+            let gx = Float(gauss() * 0.55), gy = Float(gauss() * 0.55), gz = Float(gauss() * 0.33)
+            let c: SIMD3<Float> = SIMD3<Float>(gx, gy, gz) + h * spread
             heart.append(h); cloud.append(c); phase.append(Float(rng.next()))
-            let warm = Float(max(0, 1 - Double(simd_length(h - SIMD3<Float>(0, 0.05, 0))) / 1.0))
-            let col = SIMD3<Float>(1.0, 0.86, 0.66) * warm + SIMD3<Float>(1.0, 0.40, 0.52) * (1 - warm)
+            let fromMiddle: Float = simd_length(h - SIMD3<Float>(0, 0.05, 0))
+            let warm: Float = max(0, 1 - fromMiddle)
+            let warmCol: SIMD3<Float> = SIMD3<Float>(1.0, 0.86, 0.66) * warm
+            let roseCol: SIMD3<Float> = SIMD3<Float>(1.0, 0.40, 0.52) * (1 - warm)
+            let col: SIMD3<Float> = warmCol + roseCol
             colors.append(SIMD4<Float>(col.x * 0.55, col.y * 0.55, col.z * 0.55, 1))
         }
         return HeartPoints(heart: heart, cloud: cloud, phase: phase, colors: colors)
