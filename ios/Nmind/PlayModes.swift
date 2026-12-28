@@ -1518,9 +1518,9 @@ final class PlayScene {
         treeLight += (lightWant - treeLight) * min(1, dt / 0.6)
         let gp = treeGShown
         let grownT = cl((gp - PlayScene.seedEnd) / (1 - PlayScene.seedEnd - 0.12))
-        let sproutT = cl((gp - PlayScene.gatherEnd) / (1 - PlayScene.gatherEnd))
-        treeGrowShown = gp < PlayScene.gatherEnd ? 0 : full * (0.10 + 0.90 * grownT)
-        _ = sproutT
+        let sproutT = cl((gp - PlayScene.gatherEnd) / (PlayScene.seedEnd - PlayScene.gatherEnd))
+        // the seedling comes up with its first few limbs; the rest grow with the tree
+        treeGrowShown = gp < PlayScene.gatherEnd ? 0 : full * (0.08 + 0.30 * sproutT + 0.62 * grownT)
 
         // wind: Still Wind blows when focus slips or you tense; elsewhere a gentle breeze
         let base = tree.style.wind
@@ -1628,7 +1628,8 @@ final class PlayScene {
         if gp >= PlayScene.gatherEnd {
             var look = TreeLook(grow: treeGrowShown, wind: treeWind)
             // a seedling is small; it reaches full size as it grows
-            look.size = 0.07 + 0.93 * pow(smooth(cl((gp - PlayScene.gatherEnd) / (1 - PlayScene.gatherEnd - 0.08))), 0.85)
+            let toFull = pow(smooth(cl((gp - 0.18) / 0.72)), 0.9)
+            look.size = 0.06 + 0.16 * sproutT + 0.78 * toFull
             switch game {
             case .seedling:
                 look.leafAmount = 1                                   // needles from the first sprout
@@ -1781,14 +1782,17 @@ final class PlayScene {
         let bright = 0.35 + 0.65 * treeLight
         let fx = Double(foot.x), fy = Double(foot.y)
         for i in 0..<n {
-            let a0 = Double(i) * 2.399963            // spread evenly around
-            let r0 = (0.45 + 0.55 * frac(Double(i) * 0.618)) * hypot(w, h) * 0.55
-            let swirl = a0 + 1.6 * g + 0.15 * sin(t * 0.5 + Double(i))
-            let rr = r0 * pow(1 - g, 1.4) + m * 0.012 * (1 - g)
+            // each mote sets off at its own moment, from its own place, so they arrive one by one
+            let a0 = Double(i) * 2.399963 + 2.1 * frac(Double(i) * 0.4142)
+            let r0 = (0.25 + 0.75 * frac(Double(i) * 0.618 + 0.3)) * hypot(w, h) * 0.6
+            let delay = 0.55 * frac(Double(i) * 0.7548)
+            let gi = smooth(cl((g - delay) / (1 - delay) * 1.15))
+            let swirl = a0 + 1.2 * gi + 0.15 * sin(t * 0.5 + Double(i))
+            let rr = r0 * pow(1 - gi, 1.5) + m * 0.01 * (1 - gi)
             let x = fx + cos(swirl) * rr
-            let y = fy + sin(swirl) * rr * 0.75 - (1 - g) * m * 0.05
+            let y = fy + sin(swirl) * rr * 0.75 - (1 - gi) * m * 0.05
             let tw = 0.6 + 0.4 * sin(t * 1.3 + Double(i) * 1.7)
-            let a = bright * tw * (0.35 + 0.65 * g) * (1 - sprout)
+            let a = bright * tw * (0.45 + 0.55 * gi) * (1 - sprout) * (gi > 0.985 ? 0 : 1)
             let ms = m * (0.006 + 0.006 * frac(Double(i) * 0.37))
             ctx.fill(Path(ellipseIn: CGRect(x: x - ms * 2.2, y: y - ms * 2.2, width: ms * 4.4, height: ms * 4.4)),
                      with: .radialGradient(Gradient(colors: [Color(red: 1, green: 0.95, blue: 0.78).opacity(a), .clear]),

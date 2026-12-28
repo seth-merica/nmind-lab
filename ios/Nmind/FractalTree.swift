@@ -753,8 +753,11 @@ final class FractalTree {
         let squash: Double = sp == .maple ? 0.75 : 1
         let turn: Double = sp.form == .spread ? 1 : 0.3
         for c in clusters {
-            let b = c.branch
-            guard L.f[b] > 0.5, c.h < look.leafAmount, (L.z[b] < 0) == back else { continue }
+            // on a young tree the leaves sit on the furthest twig grown so far, fewer the further back
+            var b = c.branch, back2 = 0
+            while L.f[b] <= 0.5 && branches[b].parent >= 0 && back2 < 6 { b = branches[b].parent; back2 += 1 }
+            let thin = pow(0.55, Double(back2))
+            guard L.f[b] > 0.5, c.h < look.leafAmount * thin, (L.z[b] < 0) == back else { continue }
             let e = L.e[b]
             let r = R * c.size
             let size = r * 2.4
