@@ -1,0 +1,187 @@
+{
+  "appPolicies": {
+    "eula": "",
+    "policies": [
+      {
+        "locale": "en_US",
+        "policyText": "",
+        "policyURL": ""
+      }
+    ]
+  },
+  "identifier": "D3C61CE3-2C6F-4775-9AD1-AD01926B13DC",
+  "nonRenewingSubscriptions": [],
+  "products": [
+    {
+      "displayPrice": "1.99",
+      "familyShareable": false,
+      "internalID": "6740000001",
+      "localizations": [
+        {
+          "description": "Every game on the First Light level, yours to keep.",
+          "displayName": "First Light level",
+          "locale": "en_US"
+        }
+      ],
+      "productID": "nmind.level.1",
+      "referenceName": "Level 1 First Light",
+      "type": "NonConsumable"
+    },
+    {
+      "displayPrice": "1.99",
+      "familyShareable": false,
+      "internalID": "6740000002",
+      "localizations": [
+        {
+          "description": "Every game on the Skyward level, yours to keep.",
+          "displayName": "Skyward level",
+          "locale": "en_US"
+        }
+      ],
+      "productID": "nmind.level.2",
+      "referenceName": "Level 2 Skyward",
+      "type": "NonConsumable"
+    },
+    {
+      "displayPrice": "1.99",
+      "familyShareable": false,
+      "internalID": "6740000003",
+      "localizations": [
+        {
+          "description": "Every game on the Heartbeat level, yours to keep.",
+          "displayName": "Heartbeat level",
+          "locale": "en_US"
+        }
+      ],
+      "productID": "nmind.level.3",
+      "referenceName": "Level 3 Heartbeat",
+      "type": "NonConsumable"
+    },
+    {
+      "displayPrice": "1.99",
+      "familyShareable": false,
+      "internalID": "6740000004",
+      "localizations": [
+        {
+          "description": "Every game on the Deeper level, yours to keep.",
+          "displayName": "Deeper level",
+          "locale": "en_US"
+        }
+      ],
+      "productID": "nmind.level.4",
+      "referenceName": "Level 4 Deeper",
+      "type": "NonConsumable"
+    },
+    {
+      "displayPrice": "1.99",
+      "familyShareable": false,
+      "internalID": "6740000005",
+      "localizations": [
+        {
+          "description": "Every game on the Energy Centers level, yours to keep.",
+          "displayName": "Energy Centers level",
+          "locale": "en_US"
+        }
+      ],
+      "productID": "nmind.level.5",
+      "referenceName": "Level 5 Energy Centers",
+      "type": "NonConsumable"
+    },
+    {
+      "displayPrice": "1.99",
+      "familyShareable": false,
+      "internalID": "6740000006",
+      "localizations": [
+        {
+          "description": "Every game on the Grove level, yours to keep.",
+          "displayName": "Grove level",
+          "locale": "en_US"
+        }
+      ],
+      "productID": "nmind.level.6",
+      "referenceName": "Level 6 Grove",
+      "type": "NonConsumable"
+    },
+    {
+      "displayPrice": "1.99",
+      "familyShareable": false,
+      "internalID": "6740000007",
+      "localizations": [
+        {
+          "description": "Every game on the The Void level, yours to keep.",
+          "displayName": "The Void level",
+          "locale": "en_US"
+        }
+      ],
+      "productID": "nmind.level.7",
+      "referenceName": "Level 7 The Void",
+      "type": "NonConsumable"
+    }
+  ],
+  "settings": {
+    "_applicationInternalID": "6740000000",
+    "_developerTeamID": "",
+    "_failTransactionsEnabled": false,
+    "_lastSynchronizedDate": 0,
+    "_locale": "en_US",
+    "_storefront": "USA",
+    "_storeKitErrors": []
+  },
+  "subscriptionGroups": [
+    {
+      "id": "21600000",
+      "localizations": [],
+      "name": "Nmind Plus",
+      "subscriptions": [
+        {
+          "adHocOffers": [],
+          "codeOffers": [],
+          "displayPrice": "9.99",
+          "familyShareable": false,
+          "groupNumber": 1,
+          "internalID": "6740000101",
+          "introductoryOffer": null,
+          "localizations": [
+            {
+              "description": "Every game on every level, and new places and games as they come.",
+              "displayName": "Nmind Plus yearly",
+              "locale": "en_US"
+            }
+          ],
+          "productID": "nmind.plus.yearly",
+          "recurringSubscriptionPeriod": "P1Y",
+          "referenceName": "Nmind Plus yearly",
+          "subscriptionGroupID": "21600000",
+          "type": "RecurringSubscription",
+          "winbackOffers": []
+        },
+        {
+          "adHocOffers": [],
+          "codeOffers": [],
+          "displayPrice": "0.99",
+          "familyShareable": false,
+          "groupNumber": 1,
+          "internalID": "6740000102",
+          "introductoryOffer": null,
+          "localizations": [
+            {
+              "description": "Every game on every level, and new places and games as they come.",
+              "displayName": "Nmind Plus monthly",
+              "locale": "en_US"
+            }
+          ],
+          "productID": "nmind.plus.monthly",
+          "recurringSubscriptionPeriod": "P1M",
+          "referenceName": "Nmind Plus monthly",
+          "subscriptionGroupID": "21600000",
+          "type": "RecurringSubscription",
+          "winbackOffers": []
+        }
+      ]
+    }
+  ],
+  "version": {
+    "major": 4,
+    "minor": 0
+  }
+}

@@ -345,7 +345,7 @@ final class PlayScene {
 
     private func levelCaption(_ run: LevelRun?, fallback: String) -> String {
         guard let r = run else { return fallback }
-        if r.won { return "Level complete" }
+        if r.won { return "Game complete" }
         if r.level.hidden { return r.level.name }
         return fallback
     }

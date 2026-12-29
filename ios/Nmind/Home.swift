@@ -8,6 +8,9 @@ struct HomeView: View {
     let field: VoidField
     @Binding var soundOn: Bool
     @ObservedObject private var store = LevelStore.shared
+    @ObservedObject private var shop = Store.shared
+    /// a line under the map after tapping a free game you haven't reached yet
+    @State private var mapNote = ""
 
     private var selected: Level { Levels.level(store.selected) ?? Levels.all[0] }
 
@@ -17,11 +20,11 @@ struct HomeView: View {
                 Text(Build.debug ? "NMIND v\(AppInfo.version) · FACE ID CAMERA" : "NMIND")
                     .font(.caption2.weight(.semibold)).tracking(1.2)
                     .foregroundStyle(Palette.teal)
-                Text("Calm focus, one level at a time")
+                Text("Calm focus, one game at a time")
                     .font(.system(size: 28, weight: .medium))
                     .foregroundStyle(Palette.foam)
                     .fixedSize(horizontal: false, vertical: true)
-                Text("Rest your eyes on the center. When focus and calm are both high, the ring glows green and fills. Fill it to finish the level.")
+                Text("Rest your eyes on the center. When focus and calm are both high, the ring glows green and fills. Fill it to finish the game.")
                     .font(.subheadline).foregroundStyle(Palette.mist)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -47,13 +50,20 @@ struct HomeView: View {
                             ForEach(Levels.all.filter { $0.chapter == ch }) { lv in
                                 LevelDot(level: lv, stars: store.stars(lv.n), unlocked: store.unlocked(lv.n),
                                          selected: store.selected == lv.n) {
-                                    if store.unlocked(lv.n) { store.selected = lv.n }
+                                    tapGame(lv)
                                 }
                             }
                         }
                     }
                 }
             }
+
+            if !mapNote.isEmpty {
+                Text(mapNote).font(.footnote).foregroundStyle(Palette.mist)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            PurchasesRow()
 
             freeFlow
 
@@ -63,14 +73,14 @@ struct HomeView: View {
                     Text("Developer mode").font(.footnote.weight(.semibold)).foregroundStyle(Palette.foam)
                 }
                 .tint(Palette.amber)
-                Text(store.devMode ? "Every level is open, and a Finish button ends a level as won. Stars and the streak still count."
-                                   : "For testing: opens every level.")
+                Text(store.devMode ? "Every game is open, and a Finish button ends a game as won. Stars and the streak still count."
+                                   : "For testing: opens every game.")
                     .font(.caption).foregroundStyle(Palette.mist)
                     .fixedSize(horizontal: false, vertical: true)
             }
             #endif
             Button(action: { Consent.shared.whenAgreed { engine.start(calibrate: true) } }) {
-                Text(Engine.isCalibrated ? "Recalibrate eyes" : "Your first level starts with about seven seconds of eye calibration, once")
+                Text(Engine.isCalibrated ? "Recalibrate eyes" : "Your first game starts with about seven seconds of eye calibration, once")
                     .font(.footnote)
                     .foregroundStyle(Engine.isCalibrated ? Palette.teal : Palette.mist)
                     .frame(maxWidth: .infinity)
@@ -99,18 +109,31 @@ struct HomeView: View {
         .padding(.horizontal, 18)
     }
 
-    /// The play streak: days in a row with a level played.
+    /// A tap on the map: an open game is selected; a free game not reached yet says which to finish
+    /// first; any other locked game offers its level and Nmind Plus.
+    private func tapGame(_ lv: Level) {
+        mapNote = ""
+        if store.unlocked(lv.n) {
+            store.selected = lv.n
+        } else if let before = store.freeBefore(lv.n) {
+            mapNote = "Game \(lv.n) is free. Finish game \(before.n), \(before.name), to open it."
+        } else {
+            shop.offer(lv.chapter)
+        }
+    }
+
+    /// The play streak: days in a row with a game played.
     private var streakRow: some View {
         let st = store.streak
         let cur = st.current
         let played = st.playedTodayCount
         let line: String
         if played > 0 {
-            line = played == 1 ? "1 level played today. You're set for today." : "\(played) levels played today. You're set for today."
+            line = played == 1 ? "1 game played today. You're set for today." : "\(played) games played today. You're set for today."
         } else if cur > 0 {
-            line = "Play a level today to keep it going."
+            line = "Play a game today to keep it going."
         } else {
-            line = "Play a level a day. Finish it, or stay with it for a minute."
+            line = "Play a game a day. Finish it, or stay with it for a minute."
         }
         return HStack(spacing: 12) {
             Image(systemName: "flame.fill")
@@ -143,7 +166,7 @@ struct HomeView: View {
         let st = store.stars(lv.n)
         return VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline) {
-                Text("LEVEL \(lv.n) · \(Levels.chapters[lv.chapter].uppercased())")
+                Text("GAME \(lv.n) · \(Levels.chapters[lv.chapter].uppercased())\(Levels.isFree(lv.n) && !shop.owns(lv.chapter) ? " · FREE" : "")")
                     .font(.caption2.weight(.semibold)).tracking(1.2).foregroundStyle(Palette.teal)
                 Spacer()
                 StarRow(stars: st, size: 13)
@@ -158,7 +181,7 @@ struct HomeView: View {
                 .font(.caption).foregroundStyle(Palette.mist)
                 .fixedSize(horizontal: false, vertical: true)
             Button(action: { Consent.shared.whenAgreed { journey.play(lv, engine: engine, field: field) } }) {
-                Text(st > 0 ? "Play level \(lv.n) again" : "Play level \(lv.n)")
+                Text(st > 0 ? "Play game \(lv.n) again" : "Play game \(lv.n)")
                     .font(.headline).foregroundStyle(Palette.bg)
                     .frame(maxWidth: .infinity).padding(.vertical, 14)
                     .background(RoundedRectangle(cornerRadius: 14).fill(Palette.teal))
@@ -262,7 +285,7 @@ struct LevelDot: View {
             }
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Level \(level.n), \(level.name), \(stars) stars\(unlocked ? "" : ", locked")")
+        .accessibilityLabel("Game \(level.n), \(level.name), \(stars) stars\(unlocked ? "" : ", locked")")
     }
 }
 
@@ -274,11 +297,11 @@ struct LevelDoneCard: View {
     @State private var shown = 0
 
     private var lv: Level { result.level }
-    private var following: Level? { Levels.level(lv.n + 1) }
+    private var following: Level? { LevelStore.shared.following(lv.n) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(result.won ? "LEVEL \(lv.n) COMPLETE" : "LEVEL \(lv.n) PAUSED")
+            Text(result.won ? "GAME \(lv.n) COMPLETE" : "GAME \(lv.n) PAUSED")
                 .font(.caption2.weight(.semibold)).tracking(1.2)
                 .foregroundStyle(result.won ? Palette.amber : Palette.teal)
             Text(lv.name).font(.system(size: 28, weight: .medium)).foregroundStyle(Palette.foam)
@@ -300,7 +323,7 @@ struct LevelDoneCard: View {
                     }
                 }
                 VStack(alignment: .leading, spacing: 6) {
-                    check(true, "Finish the level")
+                    check(true, "Finish the game")
                     check(result.bestRun >= lv.hold, "Stay green for \(Journey.mmss(lv.hold)) in a row (best \(Journey.mmss(result.bestRun)))")
                     if lv.collectibles > 0 {
                         check(result.collected >= lv.collectibles && (!lv.pops || result.pops == 0),
@@ -330,7 +353,7 @@ struct LevelDoneCard: View {
 
             if result.won, let nx = following {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("NEXT · LEVEL \(nx.n)").font(.caption2.weight(.semibold)).tracking(1.2).foregroundStyle(Palette.teal)
+                    Text("NEXT · GAME \(nx.n)").font(.caption2.weight(.semibold)).tracking(1.2).foregroundStyle(Palette.teal)
                     HStack(spacing: 8) {
                         Image(systemName: nx.mode.icon).foregroundStyle(Palette.teal)
                         Text(nx.name).font(.headline).foregroundStyle(Palette.foam)
@@ -341,13 +364,19 @@ struct LevelDoneCard: View {
                 .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(RoundedRectangle(cornerRadius: 14).fill(Palette.current.opacity(0.35)))
-                primary("Play level \(nx.n)") { next(nx) }
+                primary("Play game \(nx.n)") { next(nx) }
                 HStack(spacing: 8) {
                     secondary("Replay") { next(lv) }
                     secondary("Home", home)
                 }
+            } else if result.won, let ch = LevelStore.shared.firstLockedChapter {
+                Text("That was the last free game you've reached. Open more with a level of your own or Nmind Plus. Free flow is always open.")
+                    .font(.footnote).foregroundStyle(Palette.mist)
+                    .fixedSize(horizontal: false, vertical: true)
+                primary("See more games") { Store.shared.offer(ch) }
+                secondary("Home", home)
             } else if result.won {
-                Text("That was the last level. Free flow is always open.")
+                Text("That was the last game. Free flow is always open.")
                     .font(.footnote).foregroundStyle(Palette.mist)
                 primary("Home", home)
             } else {
@@ -366,14 +395,14 @@ struct LevelDoneCard: View {
             if n.days == 1 { return "Streak started: day 1" }
             return "\(n.days) day streak" + (n.best ? ", your longest yet" : "")
         }
-        return "\(n.days) day streak · \(n.today) levels today"
+        return "\(n.days) day streak · \(n.today) games today"
     }
 
     private func streakLine(_ n: StreakNews) -> String {
         if n.earnedRest { return "7 days in a row earns a rest day, so one missed day won't break your streak." }
         if n.usedRest { return "A saved rest day covered the day you missed." }
-        if n.extended { return "Play a level tomorrow to keep it going." }
-        return "Today already counts. Every level adds to your total."
+        if n.extended { return "Play a game tomorrow to keep it going." }
+        return "Today already counts. Every game adds to your total."
     }
 
     private func check(_ ok: Bool, _ s: String) -> some View {

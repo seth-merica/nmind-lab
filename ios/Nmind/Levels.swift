@@ -231,6 +231,10 @@ enum Levels {
                           "nightFlight", "twinFlame", "horizon", "deepField", "heartOfLight", "quietMind", "void"]
 
     static func level(_ n: Int) -> Level? { all.first { $0.n == n } }
+
+    /// The free games: the first game on each level (1, 5, 12, 18, 23, 26, 31).
+    static let freeGames: [Int] = (0..<chapters.count).compactMap { c in all.filter { $0.chapter == c }.map(\.n).min() }
+    static func isFree(_ n: Int) -> Bool { freeGames.contains(n) }
 }
 
 /// The play streak: days in a row with a level played. A level counts once you finish it or play
@@ -352,11 +356,50 @@ final class LevelStore: ObservableObject {
     private func keyFor(_ n: Int) -> String { Levels.level(n)?.key ?? "n\(n)" }
     func stars(_ n: Int) -> Int { best[keyFor(n)]?.stars ?? 0 }
     var totalStars: Int { Levels.all.reduce(0) { $0 + stars($1.n) } }
-    /// open once the one before it is finished; a level you've already finished stays open even
-    /// when new levels are added ahead of it (the Grove came in before The Void)
-    func unlocked(_ n: Int) -> Bool { (Build.debug && devMode) || n == 1 || stars(n - 1) > 0 || stars(n) > 0 }
-    /// the first level not yet finished, or the last one
-    var nextUp: Int { Levels.all.first { stars($0.n) == 0 }?.n ?? Levels.all.count }
+    /// A game is open when its level was bought or Nmind Plus is on, or when it's one of the free
+    /// games and the free game before it is finished (the first is always open). Developer mode,
+    /// in Run in Xcode only, opens every game. Stars stay when a subscription ends.
+    func unlocked(_ n: Int) -> Bool {
+        if Build.debug && devMode { return true }
+        guard let lv = Levels.level(n) else { return false }
+        if Store.shared.owns(lv.chapter) { return true }
+        return freeReached(n)
+    }
+
+    /// a free game you've reached by playing
+    func freeReached(_ n: Int) -> Bool {
+        guard let i = Levels.freeGames.firstIndex(of: n) else { return false }
+        return i == 0 || stars(Levels.freeGames[i - 1]) > 0 || stars(n) > 0
+    }
+
+    /// the free game to finish before `n` opens, if `n` is a free game not reached yet
+    func freeBefore(_ n: Int) -> Level? {
+        guard let i = Levels.freeGames.firstIndex(of: n), i > 0, !freeReached(n) else { return nil }
+        return Levels.level(Levels.freeGames[i - 1])
+    }
+
+    /// the first open game not yet finished, or the last open one
+    var nextUp: Int {
+        Levels.all.first { unlocked($0.n) && stars($0.n) == 0 }?.n
+            ?? Levels.all.last { unlocked($0.n) }?.n ?? 1
+    }
+
+    /// the next open game after `n`, for the end card
+    func following(_ n: Int) -> Level? {
+        Levels.all.first { $0.n > n && unlocked($0.n) && stars($0.n) == 0 }
+            ?? Levels.all.first { $0.n > n && unlocked($0.n) }
+    }
+
+    /// the first level with a game you can't play yet
+    var firstLockedChapter: Int? {
+        Levels.all.first { !unlocked($0.n) }?.chapter
+    }
+
+    /// purchases changed: redraw, and keep the selected game one you can play
+    func storeChanged() {
+        objectWillChange.send()
+        if !unlocked(selected) { selected = nextUp }
+    }
 
     /// Saves a finished level. Returns true if it beat the stars you had.
     @discardableResult

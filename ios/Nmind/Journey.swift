@@ -205,14 +205,14 @@ final class Journey: ObservableObject {
                 Soundscape.shared.complete()
                 field.bloom()
                 field.reward(seconds: 8)
-                show(Banner(title: "Level \(r.level.n) complete", detail: "Let it settle for a moment.", tone: .reward), for: 4)
+                show(Banner(title: "Game \(r.level.n) complete", detail: "Let it settle for a moment.", tone: .reward), for: 4)
             }
             // the Grove's finish is longer: the tree bursts and its leaves fly past you
             if r.won && clock - wonClock > (r.level.mode == .tree ? 4.8 : 3.2) {
                 engine.stop()
                 return
             }
-            clockText = "Level \(r.level.n) · " + (r.level.hidden && !r.won ? r.level.name : "\(Int((r.progress * 100).rounded(.down)))%")
+            clockText = "Game \(r.level.n) · " + (r.level.hidden && !r.won ? r.level.name : "\(Int((r.progress * 100).rounded(.down)))%")
         }
 
         // dives: each one that starts gets its own rush of sound
@@ -379,7 +379,7 @@ final class Journey: ObservableObject {
         levelResult = nil
         clockText = ""
         if let r = run {
-            show(Banner(title: "Level \(r.level.n) · \(r.level.name)", detail: r.level.intro, tone: .info), for: 6)
+            show(Banner(title: "Game \(r.level.n) · \(r.level.name)", detail: r.level.intro, tone: .info), for: 6)
         }
         Soundscape.shared.begin()
     }

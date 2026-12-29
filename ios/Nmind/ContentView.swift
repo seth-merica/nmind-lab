@@ -4,7 +4,7 @@ import SwiftUI
 /// Shown on screen so you can tell which build is on the phone. Kept here, not in the Xcode
 /// project file, so updates never touch the file that holds your signing settings.
 enum AppInfo {
-    static let version = "0.54"
+    static let version = "0.55"
 }
 
 enum Palette {
@@ -111,6 +111,7 @@ struct ContentView: View {
     @Environment(\.accessibilityReduceMotion) private var reduce
     @Environment(\.scenePhase) private var phase
     @ObservedObject private var consent = Consent.shared
+    @ObservedObject private var shop = Store.shared
 
     var body: some View {
         ZStack {
@@ -201,6 +202,12 @@ struct ContentView: View {
                 .transition(.opacity)
             }
 
+            // the offer for a locked game, never while one is being played
+            if let ch = shop.offering, !engine.running {
+                StoreSheet(chapter: ch)
+                    .transition(.opacity)
+            }
+
             // the consent screen, before the camera reads a face for the first time
             if consent.asking {
                 ConsentView()
@@ -208,6 +215,7 @@ struct ContentView: View {
             }
         }
         .animation(.easeInOut(duration: 0.3), value: consent.asking)
+        .animation(.easeInOut(duration: 0.3), value: shop.offering)
         .background(Palette.bg)
         .onChange(of: phase) { _, now in
             // the background, a call, Control Center: everything waits, then carries on
