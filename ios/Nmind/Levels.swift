@@ -148,8 +148,8 @@ enum Levels {
               intro: "Cappadocia before sunrise, past Uchisar Castle and the fairy chimneys of Pasabag, with balloons lifting off all around you. Lanterns glow only as bright as you are calm.", lanterns: 10,
               place: .cappadocia, obstacles: 7, pops: true, key: "nightFlight", game: .night),
         Level(n: 11, chapter: 1, name: "Horizon", mode: .balloon, minutes: 4, fill: 160, hold: 60, share: 0.85,
-              intro: "The Grand Canyon, with every skill at once: lanterns, gates, wind and rock spires.", lanterns: 6, gates: 5, wind: true,
-              place: .grandCanyon, obstacles: 9, pops: true, key: "horizon", game: .horizon),
+              intro: "Lake Tahoe on a clear winter morning, from the Tahoe City lakefront past Fannette Island, with Heavenly and Mount Tallac across the water. Every skill at once: lanterns, gates, wind and birds.", lanterns: 6, gates: 5, wind: true,
+              place: .tahoe, obstacles: 9, pops: true, key: "horizon", game: .horizon),
 
         // Heartbeat: the heart center, a different game each time
         Level(n: 12, chapter: 2, name: "Ember", mode: .heart, minutes: 1.5, fill: 0, hold: 20, share: 0.75,

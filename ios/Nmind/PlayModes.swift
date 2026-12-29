@@ -194,8 +194,8 @@ final class PlayScene {
             switch lv.mode {
             case .balloon:
                 // the balloon starts on the ground and the centre rises with it as it fills
-                g.holdHome = true; g.holdX = 0.5; g.holdY = PlayScene.groundY
-                holdYSent = PlayScene.groundY
+                g.holdHome = true; g.holdX = 0.5; g.holdY = PlayScene.groundY(run?.level.place)
+                holdYSent = PlayScene.groundY(run?.level.place)
             case .tunnel:
                 switch lv.game {
                 case .orbs, .comets, .constellation, .call: g.eyesLead = true
@@ -709,6 +709,8 @@ final class PlayScene {
 
     /// where the balloon's centre sits on the grass before it lifts, and where it lifts off
     static let groundY = 0.70, liftOffY = 0.45
+    /// the balloon's centre before lift-off, so its basket rests on that place's ground
+    static func groundY(_ place: Place?) -> Double { groundY + ((place ?? .bigSur).groundLine - Place.ground) }
 
     // Lift-off and flight run on your focus and your eyes, live. Focus heats the burner: hot air
     // lifts the balloon off the grass, and when focus slips the air cools and it settles back. The
@@ -724,7 +726,7 @@ final class PlayScene {
         if !aloft {
             lift = cl(lift + (heat - 0.5) * 0.45 * dt)
             // the centre target rises with the balloon, so your eyes stay on it as it climbs
-            let hy = mix(PlayScene.groundY, PlayScene.liftOffY, smooth(liftShown))
+            let hy = mix(PlayScene.groundY(run?.level.place), PlayScene.liftOffY, smooth(liftShown))
             if abs(hy - holdYSent) > 0.002 {
                 holdYSent = hy
                 var g = Engine.Guide(); g.holdHome = true; g.holdX = 0.5; g.holdY = hy
@@ -857,7 +859,7 @@ final class PlayScene {
             var dx = ec.x - ox, dy = ec.y - oy
             if o.ob == .spire {
                 // a column from its top down to the ground: the nearest point on that line
-                let topY = o.y * h + rad, botY = Place.ground * h
+                let topY = o.y * h + rad, botY = (run?.level.place ?? .bigSur).groundLine * h
                 let ny = min(max(ec.y, topY), botY)
                 dy = ec.y - ny; dx = ec.x - ox
             }
@@ -882,7 +884,7 @@ final class PlayScene {
             statueLift *= exp(-dt / 0.4)
         }
         // the grass: the basket can't go below it
-        let bottom = by + 1.9 * R, gy = Place.ground * h + 4
+        let bottom = by + 1.9 * R, gy = (run?.level.place ?? .bigSur).groundLine * h + 4
         if bottom > gy { pushY -= bottom - gy; hitSomething = true }
         if hitSomething && t - lastBump > 0.8 && !lv.pops {
             lastBump = t
@@ -1035,9 +1037,10 @@ final class PlayScene {
         }
         // the balloon's shadow on the ground, smaller and fainter the higher it flies
         if statueZone == nil {
-            let alt = cl((Place.ground * h - (by + 1.9 * R)) / (0.5 * h))
+            let gl = place.groundLine
+            let alt = cl((gl * h - (by + 1.9 * R)) / (0.5 * h))
             let sw = R * 1.9 * (1 - 0.55 * alt), shh = R * 0.32 * (1 - 0.55 * alt)
-            let sy = Place.ground * h + 0.05 * h
+            let sy = gl * h + (gl > Place.ground ? 0.004 : 0.05) * h
             ctx.fill(Path(ellipseIn: CGRect(x: bx - sw / 2, y: sy - shh / 2, width: sw, height: shh)),
                      with: .radialGradient(Gradient(colors: [Color.black.opacity(0.30 * (1 - alt) * (place.night ? 0.4 : 1)), .clear]),
                                            center: CGPoint(x: bx, y: sy), startRadius: 0, endRadius: sw / 2))

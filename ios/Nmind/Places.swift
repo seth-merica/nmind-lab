@@ -26,7 +26,7 @@ fileprivate func pmod(_ x: Double, _ m: Double) -> Double { let r = x.truncating
 enum Obstacle { case birds, kite, spire }
 
 enum Place: String, CaseIterable {
-    case bigSur, stPete, kohSamui, rio, manila, cappadocia, grandCanyon
+    case bigSur, stPete, kohSamui, rio, manila, cappadocia, tahoe
 
     static let horizon = 0.70
     static let ground = 0.80
@@ -39,7 +39,7 @@ enum Place: String, CaseIterable {
         case .rio: return "Rio de Janeiro, Brazil"
         case .manila: return "Manila Bay, Philippines"
         case .cappadocia: return "Cappadocia, Türkiye"
-        case .grandCanyon: return "Grand Canyon, Arizona"
+        case .tahoe: return "Lake Tahoe, California"
         }
     }
 
@@ -49,7 +49,8 @@ enum Place: String, CaseIterable {
     var balloonLight: Double {
         switch self {
         case .bigSur, .rio: return 0
-        case .stPete, .grandCanyon: return 0.15
+        case .tahoe: return PlaceArt.has("tahoe_sky") ? 0 : 0.15
+        case .stPete: return 0.15
         case .kohSamui: return 0.45
         case .cappadocia: return 0.55
         case .manila: return 0.8
@@ -63,9 +64,14 @@ enum Place: String, CaseIterable {
         case .stPete, .kohSamui, .rio, .manila: return [.birds, .kite]
         // over painted Cappadocia the fairy chimneys are the scenery, so only birds are in the way
         case .cappadocia: return PlaceArt.has("cappadocia_sky") ? [.birds] : [.spire, .birds]
-        case .grandCanyon: return [.spire, .birds]
+        // over the lake only birds are in the way
+        case .tahoe: return PlaceArt.has("tahoe_sky") ? [.birds] : [.spire, .birds]
         }
     }
+
+    /// where the basket rests before lift-off, as a share of the screen's height: on the grass
+    /// in most places, and on Tahoe City's brick path, low on the screen, over the lake
+    var groundLine: Double { self == .tahoe && PlaceArt.has("tahoe_sky") ? 0.94 : Place.ground }
 
     // MARK: drawing
 
@@ -93,6 +99,7 @@ enum Place: String, CaseIterable {
             bay.draw(&ctx, w: w, h: h, s: scroll, progress: progress) { c in
                 self.otherBalloons(&c, w: w, h: h, scroll: scroll, t: t)
             }
+            if self == .tahoe { snowSparkle(&ctx, w: w, h: h, t: t, progress: progress, scroll: scroll) }
             return
         }
         sky(&ctx, w: w, h: h, t: t, scroll: scroll)
@@ -103,7 +110,7 @@ enum Place: String, CaseIterable {
         case .rio: rio(&ctx, w: w, h: h, s: scroll, t: t)
         case .manila: manila(&ctx, w: w, h: h, s: scroll, t: t)
         case .cappadocia: cappadocia(&ctx, w: w, h: h, s: scroll, t: t)
-        case .grandCanyon: grandCanyon(&ctx, w: w, h: h, s: scroll, t: t)
+        case .tahoe: grandCanyon(&ctx, w: w, h: h, s: scroll, t: t)
         }
     }
 
@@ -159,7 +166,7 @@ enum Place: String, CaseIterable {
                                            startPoint: CGPoint(x: 0, y: (Place.horizon - 0.08) * h), endPoint: CGPoint(x: 0, y: (Place.horizon + 0.06) * h)))
         }
         // the near layer: grasses and wildflowers on land, foam lines on water
-        let landy = self == .bigSur || self == .cappadocia || self == .grandCanyon
+        let landy = self == .bigSur || self == .cappadocia || self == .tahoe
         for i in 0..<(painted ? 0 : 26) {
             let seed = Double(i)
             let x = loopX(frac(seed * 0.618 + 0.05) * 1.4, scroll, 0.55, 1.4, w)
@@ -172,10 +179,10 @@ enum Place: String, CaseIterable {
                     blade.move(to: CGPoint(x: x + Double(k) * 3, y: y))
                     blade.addQuadCurve(to: CGPoint(x: x + Double(k) * 6 + sway, y: y - hh), control: CGPoint(x: x + Double(k) * 3, y: y - hh * 0.6))
                 }
-                let ink = night ? rgb(0.10, 0.10, 0.16) : (self == .grandCanyon ? rgb(0.45, 0.36, 0.20) : rgb(0.25, 0.42, 0.18))
+                let ink = night ? rgb(0.10, 0.10, 0.16) : (self == .tahoe ? rgb(0.45, 0.36, 0.20) : rgb(0.25, 0.42, 0.18))
                 ctx.stroke(blade, with: .color(ink.opacity(0.9)), style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
                 if i % 4 == 0 && !night {
-                    let flower = self == .grandCanyon ? rgb(0.98, 0.78, 0.30) : rgb(0.98, 0.62, 0.30)
+                    let flower = self == .tahoe ? rgb(0.98, 0.78, 0.30) : rgb(0.98, 0.62, 0.30)
                     ctx.fill(Path(ellipseIn: CGRect(x: x + sway - 2.5, y: y - hh - 2.5, width: 5, height: 5)), with: .color(flower))
                 }
             } else {
@@ -199,7 +206,7 @@ enum Place: String, CaseIterable {
         case .rio: return [(rgb(0.25, 0.42, 0.78), 0), (rgb(0.72, 0.68, 0.84), 0.48), (rgb(1.0, 0.78, 0.60), 0.70)]
         case .manila: return [(rgb(0.20, 0.14, 0.40), 0), (rgb(0.82, 0.38, 0.42), 0.45), (rgb(1.0, 0.72, 0.36), 0.70)]
         case .cappadocia: return [(rgb(0.02, 0.03, 0.10), 0), (rgb(0.08, 0.10, 0.28), 0.5), (rgb(0.55, 0.32, 0.45), 0.70)]
-        case .grandCanyon: return [(rgb(0.28, 0.50, 0.80), 0), (rgb(0.70, 0.76, 0.88), 0.45), (rgb(1.0, 0.82, 0.62), 0.70)]
+        case .tahoe: return [(rgb(0.28, 0.50, 0.80), 0), (rgb(0.70, 0.76, 0.88), 0.45), (rgb(1.0, 0.82, 0.62), 0.70)]
         }
     }
 
@@ -212,7 +219,7 @@ enum Place: String, CaseIterable {
         case .rio: return (0.30, 0.48, 0.05, rgb(1, 0.95, 0.82), rgb(1, 0.70, 0.45))
         case .manila: return (0.55, 0.63, 0.085, rgb(1, 0.88, 0.55), rgb(1, 0.50, 0.25))
         case .cappadocia: return nil
-        case .grandCanyon: return (0.20, 0.40, 0.045, rgb(1, 0.97, 0.88), rgb(1, 0.80, 0.55))
+        case .tahoe: return (0.20, 0.40, 0.045, rgb(1, 0.97, 0.88), rgb(1, 0.80, 0.55))
         }
     }
 
@@ -455,6 +462,35 @@ enum Place: String, CaseIterable {
         let u = min(1, max(0, (p - 0.12) / 0.76))
         let x = w * 1.15 - u * (w * 1.15 + lw + 20)
         return CGRect(x: x, y: 0.855 * h - 873 * k, width: lw, height: lh)
+    }
+
+    /// Lake Tahoe on a clear winter morning: a few specks of snow drifting down and catching the
+    /// sun. Each one brightens and fades over a couple of seconds, far slower than any flash, and
+    /// none drifts across Fannette Island. Still with Reduce Motion.
+    func snowSparkle(_ ctx: inout GraphicsContext, w: Double, h: Double, t: Double, progress p: Double, scroll: Double) {
+        let still = UIAccessibility.isReduceMotionEnabled
+        let tt = still ? 0 : t
+        let zone = keepClear(w: w, h: h, progress: p, scroll: scroll)?.insetBy(dx: -0.04 * w, dy: -0.04 * h)
+        let m = min(w, h)
+        for i in 0..<26 {
+            let seed = Double(i)
+            let depth = 0.4 + 0.6 * frac(seed * 0.618 + 0.13)
+            let fall = 0.010 + 0.014 * depth
+            let y = frac(frac(seed * 0.377 + 0.05) + tt * fall) * 0.96 * h
+            let x = frac(frac(seed * 0.731 + 0.31) - scroll * 0.02 * depth) * w + 0.012 * w * sin(tt * 0.4 + seed * 1.7)
+            if let z = zone, z.contains(CGPoint(x: x, y: y)) { continue }
+            let tw = 0.5 + 0.5 * sin(tt * (0.6 + 0.5 * frac(seed * 0.29)) + seed * 2.3)   // under half a beat a second
+            let a = (0.22 + 0.5 * tw * tw) * depth
+            let r = m * (0.0022 + 0.0026 * depth)
+            ctx.fill(Path(ellipseIn: CGRect(x: x - r, y: y - r, width: 2 * r, height: 2 * r)), with: .color(Color.white.opacity(a)))
+            if tw > 0.85 {
+                // a soft glint at its brightest
+                let g = r * 3.2
+                ctx.fill(Path(ellipseIn: CGRect(x: x - g, y: y - g, width: 2 * g, height: 2 * g)),
+                         with: .radialGradient(Gradient(colors: [Color.white.opacity(0.28 * depth * (tw - 0.85) / 0.15), .clear]),
+                                               center: CGPoint(x: x, y: y), startRadius: 0, endRadius: g))
+            }
+        }
     }
 
     /// The sacred landmark of a place, on screen, that nothing may pass in front of or cover:
@@ -935,6 +971,9 @@ struct PaintedBay {
     var farSacredPx: CGRect? = nil
     /// how many other balloons share the sky, and whether they rise as you go (Cappadocia at dawn)
     var otherBalloons = 5, othersRise = false
+    /// the near layer's bottom edge sits on the bottom of the screen (Tahoe City's path and its
+    /// low wall), instead of its ground row sitting on the balloon's ground line
+    var nearToBottom = false
 
     static func of(_ place: Place) -> PaintedBay? {
         switch place {
@@ -958,6 +997,16 @@ struct PaintedBay {
                               seaDrop: 12, lmHeight: 0.42, lmWater: 905, lmStart: 0.20, lmSpan: 0.62,
                               sacredPx: CGRect(x: 500, y: 12, width: 690, height: 720),
                               nearHeight: 0.48, nearGroundRow: 790, nearX0: -0.30, nearSpeed: 0.24)
+        case .tahoe:
+            // the far shore from Mount Rose round to Heavenly and Mount Tallac; Fannette Island in
+            // Emerald Bay passes once, its stone Tea House kept clear; Tahoe City's lakefront path
+            var bay = PaintedBay(prefix: "tahoe", farW: 2962, farH: 286, farWater: 268, rowsPerScreen: 1560,
+                                 seaDrop: 12, lmHeight: 0.40, lmWater: 780, lmStart: 0.20, lmSpan: 0.62,
+                                 sacredPx: CGRect(x: 230, y: 280, width: 1020, height: 490),
+                                 nearHeight: 0.56, nearGroundRow: 915, nearX0: -0.30, nearSpeed: 0.24)
+            bay.lmBaseY = 0.875
+            bay.nearToBottom = true
+            return bay
         default: return nil
         }
     }
@@ -1030,7 +1079,7 @@ struct PaintedBay {
         if let near = PlaceArt.image(prefix + "_near") {
             let nh = nearHeight * h, nw = nh * 1.5
             let x = nearX0 * w - s * nearSpeed * w
-            let top = (Place.ground + 0.02) * h - nh * nearGroundRow / 1024
+            let top = nearToBottom ? h - nh : (Place.ground + 0.02) * h - nh * nearGroundRow / 1024
             if x + nw > 0 { ctx.draw(Image(uiImage: near), in: CGRect(x: x, y: top, width: nw, height: nh)) }
         }
     }
