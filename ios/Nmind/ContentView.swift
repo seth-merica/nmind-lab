@@ -4,7 +4,7 @@ import SwiftUI
 /// Shown on screen so you can tell which build is on the phone. Kept here, not in the Xcode
 /// project file, so updates never touch the file that holds your signing settings.
 enum AppInfo {
-    static let version = "0.57"
+    static let version = "0.58"
 }
 
 enum Palette {
@@ -153,8 +153,8 @@ struct ContentView: View {
                 }
             }
 
-            // the 3D layer (Ember's heart, the Big Sur balloon) over the 2D scene
-            if engine.running && !engine.calibrating, let lv = journey.run?.level, (lv.game == .ember && Scene3D.heartMesh != nil) || lv.place == .bigSur {
+            // the 3D layer (Ember's heart, and the balloon in every place) over the 2D scene
+            if engine.running && !engine.calibrating, let lv = journey.run?.level, (lv.game == .ember && Scene3D.heartMesh != nil) || lv.mode == .balloon {
                 Scene3DView()
                     .ignoresSafeArea()
                     .allowsHitTesting(false)

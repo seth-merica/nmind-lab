@@ -56,6 +56,9 @@ jobs:
           ls -la "$app" | head -40
           test -f "$app/PrivacyInfo.xcprivacy" && echo "PrivacyInfo.xcprivacy is in the app" || { echo "PrivacyInfo.xcprivacy is missing from the app"; exit 1; }
           test -f "$app/HeartMesh.bin" && echo "HeartMesh.bin is in the app"
-          for f in bigsur_sky bigsur_far bigsur_far_more bigsur_bridge bigsur_near stpete_sky stpete_sea stpete_far stpete_landmark stpete_near samui_sky samui_sea samui_islands samui_landmark samui_beach rio_sky rio_sea rio_far rio_landmark rio_beach manila_sky manila_sea manila_far manila_landmark manila_near cappadocia_sky cappadocia_far cappadocia_landmark cappadocia_near tahoe_sky tahoe_sea tahoe_far tahoe_landmark tahoe_near; do
+          for f in bigsur_far_1 bigsur_far_2 bigsur_far_3 bigsur_far_4 bigsur_near stpete_sky stpete_sea stpete_far stpete_landmark stpete_near samui_sky samui_sea samui_islands samui_landmark samui_beach rio_sky rio_sea rio_far rio_landmark rio_beach manila_sky manila_sea manila_far manila_landmark manila_near cappadocia_sky cappadocia_far cappadocia_landmark cappadocia_near tahoe_sky tahoe_sea tahoe_far tahoe_landmark tahoe_near; do
             test -f "$app/$f.png" && echo "$f.png is in the app"
+          done
+          for f in bigsur_sky bigsur_sea_1 bigsur_sea_2 bigsur_sea_3 bigsur_sea_4; do
+            test -f "$app/$f.jpg" && echo "$f.jpg is in the app"
           done

@@ -60,7 +60,8 @@ enum Place: String, CaseIterable {
     /// what stands in the balloon's way here
     var obstacles: [Obstacle] {
         switch self {
-        case .bigSur: return [.birds, .spire]
+        // over the painted coast, only gulls are in the way
+        case .bigSur: return PlaceArt.has("bigsur_far_1") ? [.birds] : [.birds, .spire]
         case .stPete, .kohSamui, .rio, .manila: return [.birds, .kite]
         // over painted Cappadocia the fairy chimneys are the scenery, so only birds are in the way
         case .cappadocia: return PlaceArt.has("cappadocia_sky") ? [.birds] : [.spire, .birds]
@@ -93,10 +94,6 @@ enum Place: String, CaseIterable {
     func draw(_ ctx: inout GraphicsContext, size: CGSize, scroll: Double, t: Double, progress: Double = 0) {
         let w = Double(size.width), h = Double(size.height)
         // painted layers, where the art has been added to the app, in place of the drawn ones
-        if self == .bigSur, PlaceArt.has("bigsur_sky") {
-            paintedBigSur(&ctx, w: w, h: h, s: scroll, t: t)
-            return
-        }
         if self == .kohSamui, PlaceArt.has("samui_sky") {
             paintedSamui(&ctx, w: w, h: h, s: scroll, t: t, progress: progress)
             return
@@ -165,8 +162,7 @@ enum Place: String, CaseIterable {
                 ctx.stroke(b, with: .color(rgb(0.15, 0.15, 0.2, 0.45)), lineWidth: 1.1)
             }
         }
-        let painted = (self == .bigSur && PlaceArt.has("bigsur_sky"))
-            || (self == .kohSamui && PlaceArt.has("samui_sky")) || (self == .rio && PlaceArt.has("rio_sky"))
+        let painted = (self == .kohSamui && PlaceArt.has("samui_sky")) || (self == .rio && PlaceArt.has("rio_sky"))
             || (PaintedBay.of(self).map { PlaceArt.has($0.prefix + "_sky") } ?? false)
         // haze where the land meets the sky
         if !painted {
@@ -318,27 +314,6 @@ enum Place: String, CaseIterable {
             var l = Path()
             l.move(to: CGPoint(x: cx - len, y: y)); l.addLine(to: CGPoint(x: cx + len, y: y))
             ctx.stroke(l, with: .color(Color.white.opacity(a)), lineWidth: 1 + fy)
-        }
-    }
-
-    /// Big Sur from painted layers: the sky fills the screen, and the far coast, the bridge
-    /// headland and the near meadow are see-through strips over it, each sliding at its own pace.
-    /// The far coast flows into mountains that carry on as you fly; the meadow repeats without a
-    /// seam; the bridge passes once. Nothing repeats as a mirror image.
-    private func paintedBigSur(_ ctx: inout GraphicsContext, w: Double, h: Double, s: Double, t: Double) {
-        if let sky = PlaceArt.image("bigsur_sky") {
-            PlaceArt.sky(&ctx, sky, w: w, bottom: h, travel: farTravel(s, 0))
-        }
-        if let far = PlaceArt.image("bigsur_far"), let more = PlaceArt.image("bigsur_far_more") {
-            PlaceArt.strip(&ctx, lead: far, then: more, bottom: 0.86 * h, height: 0.40 * h, offset: s * 0.015 * w, w: w)
-        }
-        if let mid = PlaceArt.image("bigsur_bridge") {
-            let hh = 0.38 * h, ww = hh * Double(mid.size.width / max(1, mid.size.height))
-            let x = 0.5 * w - ww * 0.55 - s * 0.10 * w
-            if x + ww > 0 { ctx.draw(Image(uiImage: mid), in: CGRect(x: x, y: 0.90 * h - hh, width: ww, height: hh)) }
-        }
-        if let near = PlaceArt.image("bigsur_near") {
-            PlaceArt.strip(&ctx, lead: nil, then: near, bottom: 1.01 * h, height: 0.27 * h, offset: s * 0.25 * w, w: w)
         }
     }
 
@@ -875,7 +850,9 @@ enum PlaceArt {
     static func image(_ name: String) -> UIImage? {
         if let i = cache[name] { return i }
         if missing.contains(name) { return nil }
-        if let url = Bundle.main.url(forResource: name, withExtension: "png"), let i = UIImage(contentsOfFile: url.path) {
+        // see-through layers are PNG; opaque ones (a sea, a sky) can be JPEG, which is far smaller
+        if let url = Bundle.main.url(forResource: name, withExtension: "png") ?? Bundle.main.url(forResource: name, withExtension: "jpg"),
+           let i = UIImage(contentsOfFile: url.path) {
             cache[name] = i
             return i
         }
@@ -967,6 +944,12 @@ struct PaintedBay {
     /// the flight goes the other way: the far strip starts at its right end and slides right, the
     /// landmark comes in from the left, and the close-up's hidden end is off the right edge
     var flowsRight = false
+    /// a far strip too wide for one image, cut into this many pieces (prefix_far_1 ...), each
+    /// `tilePx` wide plus a 2-pixel overlap; the sea is cut the same way (prefix_sea_1 ...)
+    var farTiles = 0, tilePx = 1745.0
+    /// the strip's column that sits in the middle of the screen at the finish, when the strip
+    /// carries on past what the flight should end on (Big Sur ends on Bixby Bridge)
+    var farEndPx: Double? = nil
 
     static func of(_ place: Place) -> PaintedBay? {
         switch place {
@@ -1013,6 +996,20 @@ struct PaintedBay {
             bay.groundLine = 0.89
             bay.farSacredPx = CGRect(x: 230, y: 240, width: 330, height: 180)   // the Dali
             return bay
+        case .bigSur:
+            // flying south: Pebble Beach and the golf links, Carmel Beach with its houses and steps,
+            // the green ridges, then Bixby Bridge at the finish; the coast is one strip in 4 pieces,
+            // with no passing landmark; the lift-off point with its cypress
+            var bay = PaintedBay(prefix: "bigsur", farW: 6978, farH: 657, farWater: 655, rowsPerScreen: 1560,
+                                 seaDrop: 0, lmHeight: 0.01, lmWater: 0, lmStart: 2, lmSpan: 1,
+                                 sacredPx: .zero,
+                                 nearHeight: 0.56, nearGroundRow: 790, nearX0: -0.12, nearSpeed: 0.24)
+            bay.nearToBottom = true
+            bay.groundLine = 0.87
+            bay.farTiles = 4
+            bay.farEndPx = 4850
+            bay.farSacredPx = CGRect(x: 4560, y: 249, width: 600, height: 240)   // the bridge's arch and deck
+            return bay
         default: return nil
         }
     }
@@ -1031,7 +1028,8 @@ struct PaintedBay {
     /// the far strip's left edge and top on screen
     func farOrigin(w: Double, h: Double, scroll s: Double, progress p: Double) -> (x: Double, y: Double, k: Double) {
         let k = h / rowsPerScreen
-        let room = max(0, farW * k - w)
+        var room = max(0, farW * k - w)
+        if let e = farEndPx { room = min(room, max(0, e * k - w / 2)) }
         let ox = room * farTravel(s, p)
         let top = farToBottom ? h - farH * k : PaintedBay.horizon * h - farWater * k
         return (flowsRight ? -(room - ox) : -ox, top, k)
@@ -1073,12 +1071,29 @@ struct PaintedBay {
         }
         let k = fo.k
         let stripW = farW * k
-        if !farToBottom, let sea = PlaceArt.image(prefix + "_sea") {
+        if farTiles > 0 {
+            // only the pieces on screen are drawn
             let top = hz + seaDrop * k
-            ctx.draw(Image(uiImage: sea), in: CGRect(x: fo.x, y: top, width: stripW, height: h - top + 2))
-        }
-        if let far = PlaceArt.image(prefix + "_far") {
-            ctx.draw(Image(uiImage: far), in: CGRect(x: fo.x, y: fo.y, width: stripW, height: farH * k + (farToBottom ? 1 : 0)))
+            for i in 0..<farTiles {
+                let x = fo.x + Double(i) * tilePx * k
+                guard x < w, x + (tilePx + 2) * k > 0 else { continue }
+                if !farToBottom, let sea = PlaceArt.image(prefix + "_sea_\(i + 1)") {
+                    ctx.draw(Image(uiImage: sea), in: CGRect(x: x, y: top, width: Double(sea.size.width) * k, height: h - top + 2))
+                }
+            }
+            for i in 0..<farTiles {
+                let x = fo.x + Double(i) * tilePx * k
+                guard x < w, x + (tilePx + 2) * k > 0, let far = PlaceArt.image(prefix + "_far_\(i + 1)") else { continue }
+                ctx.draw(Image(uiImage: far), in: CGRect(x: x, y: fo.y, width: Double(far.size.width) * k, height: farH * k))
+            }
+        } else {
+            if !farToBottom, let sea = PlaceArt.image(prefix + "_sea") {
+                let top = hz + seaDrop * k
+                ctx.draw(Image(uiImage: sea), in: CGRect(x: fo.x, y: top, width: stripW, height: h - top + 2))
+            }
+            if let far = PlaceArt.image(prefix + "_far") {
+                ctx.draw(Image(uiImage: far), in: CGRect(x: fo.x, y: fo.y, width: stripW, height: farH * k + (farToBottom ? 1 : 0)))
+            }
         }
         behindLandmark(&ctx)
         let lm = landmarkFrame(w: w, h: h, progress: p)
