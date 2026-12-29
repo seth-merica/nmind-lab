@@ -39,7 +39,7 @@ struct HomeView: View {
                 HStack {
                     Text("LEVELS").font(.caption2.weight(.semibold)).tracking(1.2).foregroundStyle(Palette.mist)
                     Spacer()
-                    Label("\(store.totalStars) of \(Levels.all.count * 3)", systemImage: "star.fill")
+                    Label("\(store.totalStars) of \(Levels.shown.count * 3)", systemImage: "star.fill")
                         .font(.caption.weight(.semibold)).foregroundStyle(Palette.amber)
                 }
                 ForEach(0..<Levels.chapters.count, id: \.self) { ch in
@@ -47,7 +47,7 @@ struct HomeView: View {
                         Text("\(ch + 1) · \(Levels.chapters[ch])")
                             .font(.footnote.weight(.semibold)).foregroundStyle(Palette.foam)
                         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 5), spacing: 10) {
-                            ForEach(Levels.all.filter { $0.chapter == ch }) { lv in
+                            ForEach(Levels.shown.filter { $0.chapter == ch }) { lv in
                                 LevelDot(level: lv, stars: store.stars(lv.n), unlocked: store.unlocked(lv.n),
                                          selected: store.selected == lv.n) {
                                     tapGame(lv)
@@ -166,7 +166,7 @@ struct HomeView: View {
         let st = store.stars(lv.n)
         return VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline) {
-                Text("GAME \(lv.n) · \(Levels.chapters[lv.chapter].uppercased())\(Levels.isFree(lv.n) && !shop.owns(lv.chapter) ? " · FREE" : "")")
+                Text("GAME \(lv.n) · \(Levels.chapters[lv.chapter].uppercased())\(Levels.isFree(lv.n) && !shop.owns(lv.chapter) && !Release.freeOnly ? " · FREE" : "")")
                     .font(.caption2.weight(.semibold)).tracking(1.2).foregroundStyle(Palette.teal)
                 Spacer()
                 StarRow(stars: st, size: 13)

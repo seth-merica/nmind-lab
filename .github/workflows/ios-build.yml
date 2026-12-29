@@ -42,6 +42,13 @@ jobs:
           xcodebuild -project ios/Nmind.xcodeproj -target Nmind -configuration Debug -sdk iphoneos \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build 2>&1 | tee debug.log | grep -E "error:|BUILD (SUCCEEDED|FAILED)" || true
           grep -q "BUILD SUCCEEDED" debug.log
+      - name: Build the free-only 1.0 too
+        run: |
+          set -o pipefail
+          xcodebuild -project ios/Nmind.xcodeproj -target Nmind -configuration Release -sdk iphoneos \
+            SYMROOT="$PWD/build-free" SWIFT_ACTIVE_COMPILATION_CONDITIONS=NMIND_FREE_ONLY \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build 2>&1 | tee free.log | grep -E "error:|BUILD (SUCCEEDED|FAILED)" || true
+          grep -q "BUILD SUCCEEDED" free.log
       - name: Check the app bundle has its resources
         run: |
           app=$(find . -name "Nmind.app" -type d -path "*Release-iphoneos*" | head -1)

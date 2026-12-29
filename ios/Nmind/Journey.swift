@@ -437,7 +437,7 @@ final class Journey: ObservableObject {
                 levelResult?.streak = LevelStore.shared.countPlay()
                 if levelResult?.streak?.extended == true { Soundscape.shared.cleared() }
             }
-            if r.won { LevelStore.shared.selected = min(Levels.all.count, r.level.n + 1) }
+            if r.won { LevelStore.shared.selected = LevelStore.shared.following(r.level.n)?.n ?? r.level.n }
             run = nil
         } else if sessionSeconds >= 20 {
             lastDive = DiveSummary(minutes: Int((sessionSeconds / 60).rounded()), world: sessionBest,

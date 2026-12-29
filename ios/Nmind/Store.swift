@@ -6,6 +6,19 @@ import SwiftUI
 // new ones included ($0.99 a month or $9.99 a year). Prices on screen are always the ones the App
 // Store returns, never written here.
 
+/// The free-only 1.0, for a release before purchases are set up in App Store Connect: it shows
+/// only the 7 free games, with nothing locked or for sale anywhere on screen. Off by default. Turn
+/// it on at archive time with SWIFT_ACTIVE_COMPILATION_CONDITIONS=NMIND_FREE_ONLY, or here.
+enum Release {
+    static let freeOnly: Bool = {
+        #if NMIND_FREE_ONLY
+        return true
+        #else
+        return false
+        #endif
+    }()
+}
+
 /// Every product identifier, in one place. They don't name the seller or the Bundle ID, so they
 /// stay the same whoever publishes the app. Create the same identifiers in App Store Connect.
 enum StoreIDs {
@@ -59,14 +72,15 @@ final class Store: ObservableObject {
                 await self?.refresh()
             }
         }
-        Task { await self.loadProducts(); await self.refresh() }
+        if !Release.freeOnly { Task { await self.loadProducts(); await self.refresh() } }
     }
 
-    func owns(_ chapter: Int) -> Bool { hasPlus || ownedLevels.contains(chapter) }
+    func owns(_ chapter: Int) -> Bool { !Release.freeOnly && (hasPlus || ownedLevels.contains(chapter)) }
     var ownsEverything: Bool { hasPlus || ownedLevels.count >= Levels.chapters.count }
 
     /// Shows the offer for a level.
     func offer(_ chapter: Int) {
+        guard !Release.freeOnly else { return }
         note = ""
         offering = chapter
         if products.isEmpty { Task { await loadProducts() } }
@@ -85,8 +99,10 @@ final class Store: ObservableObject {
         }
     }
 
-    /// Reads what this Apple Account owns now: levels kept for good, and Plus while it's paid up
-    /// (billing grace included). Refunded or revoked purchases don't count.
+    /// Reads what this Apple Account owns now: levels kept for good, and Plus while it's paid up.
+    /// The App Store's current entitlements already hold only subscriptions that are subscribed or
+    /// in a billing grace period, so Plus is on whenever one is there: its own end date has passed
+    /// during a grace period, so it isn't checked here. Refunded or revoked purchases aren't there.
     @MainActor
     func refresh() async {
         var levels = Set<Int>()
@@ -95,9 +111,10 @@ final class Store: ObservableObject {
             guard case .verified(let t) = r, t.revocationDate == nil else { continue }
             if let c = StoreIDs.chapter(of: t.productID) {
                 levels.insert(c)
-            } else if StoreIDs.plus.contains(t.productID) {
-                let until = t.expirationDate ?? .distantFuture
-                if until > Date() { plusUntil = max(plusUntil ?? until, until) }
+            } else if StoreIDs.plus.contains(t.productID), !t.isUpgraded {
+                // kept for a launch with no network: until its end date, or a day on in a grace period
+                let until = max(t.expirationDate ?? .distantFuture, Date().addingTimeInterval(86_400))
+                plusUntil = max(plusUntil ?? until, until)
             }
         }
         ownedLevels = levels
@@ -282,6 +299,12 @@ struct PurchasesRow: View {
                 Text(store.note).font(.caption).foregroundStyle(Palette.mist)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            if !Release.freeOnly { links }
+        }
+        .manageSubscriptionsSheet(isPresented: $manage)
+    }
+
+    private var links: some View {
             HStack(spacing: 18) {
                 if !store.ownsEverything {
                     Button("Nmind Plus") { store.offer(LevelStore.shared.firstLockedChapter ?? 0) }
@@ -291,7 +314,5 @@ struct PurchasesRow: View {
             }
             .font(.caption.weight(.semibold))
             .foregroundStyle(Palette.teal)
-        }
-        .manageSubscriptionsSheet(isPresented: $manage)
     }
 }

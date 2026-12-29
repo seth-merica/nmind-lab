@@ -235,6 +235,8 @@ enum Levels {
     /// The free games: the first game on each level (1, 5, 12, 18, 23, 26, 31).
     static let freeGames: [Int] = (0..<chapters.count).compactMap { c in all.filter { $0.chapter == c }.map(\.n).min() }
     static func isFree(_ n: Int) -> Bool { freeGames.contains(n) }
+    /// the games on screen: all 33, or only the free 7 in the free-only 1.0
+    static var shown: [Level] { Release.freeOnly ? all.filter { isFree($0.n) } : all }
 }
 
 /// The play streak: days in a row with a level played. A level counts once you finish it or play
@@ -355,13 +357,14 @@ final class LevelStore: ObservableObject {
 
     private func keyFor(_ n: Int) -> String { Levels.level(n)?.key ?? "n\(n)" }
     func stars(_ n: Int) -> Int { best[keyFor(n)]?.stars ?? 0 }
-    var totalStars: Int { Levels.all.reduce(0) { $0 + stars($1.n) } }
+    var totalStars: Int { Levels.shown.reduce(0) { $0 + stars($1.n) } }
     /// A game is open when its level was bought or Nmind Plus is on, or when it's one of the free
     /// games and the free game before it is finished (the first is always open). Developer mode,
     /// in Run in Xcode only, opens every game. Stars stay when a subscription ends.
     func unlocked(_ n: Int) -> Bool {
-        if Build.debug && devMode { return true }
         guard let lv = Levels.level(n) else { return false }
+        if Release.freeOnly && !Levels.isFree(n) { return false }
+        if Build.debug && devMode { return true }
         if Store.shared.owns(lv.chapter) { return true }
         return freeReached(n)
     }
@@ -392,7 +395,8 @@ final class LevelStore: ObservableObject {
 
     /// the first level with a game you can't play yet
     var firstLockedChapter: Int? {
-        Levels.all.first { !unlocked($0.n) }?.chapter
+        guard !Release.freeOnly else { return nil }
+        return Levels.all.first { !unlocked($0.n) }?.chapter
     }
 
     /// purchases changed: redraw, and keep the selected game one you can play
