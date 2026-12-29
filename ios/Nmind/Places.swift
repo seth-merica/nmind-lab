@@ -464,32 +464,37 @@ enum Place: String, CaseIterable {
         return CGRect(x: x, y: 0.855 * h - 873 * k, width: lw, height: lh)
     }
 
-    /// Lake Tahoe on a clear winter morning: a few specks of snow drifting down and catching the
-    /// sun. Each one brightens and fades over a couple of seconds, far slower than any flash, and
-    /// none drifts across Fannette Island. Still with Reduce Motion.
+    /// Lake Tahoe on a clear winter morning: now and then a speck of snow on the close-up's rail
+    /// caps, rocks and wall catches the sun. The glints sit on the snow itself and pass with it,
+    /// low on the screen and never in the open sky, and fade out as the close-up leaves. Each one
+    /// brightens and fades over a few seconds, far slower than any flash. Still with Reduce Motion.
+    private static let tahoeGlints: [(Double, Double)] = [(37, 980), (58, 794), (227, 872), (379, 705), (426, 984),
+        (507, 703), (527, 794), (607, 984), (729, 988), (748, 792), (783, 893), (952, 968), (1101, 754), (1199, 923),
+        (1270, 886), (1354, 833)]
+
     func snowSparkle(_ ctx: inout GraphicsContext, w: Double, h: Double, t: Double, progress p: Double, scroll: Double) {
-        let still = UIAccessibility.isReduceMotionEnabled
-        let tt = still ? 0 : t
-        let zone = keepClear(w: w, h: h, progress: p, scroll: scroll)?.insetBy(dx: -0.04 * w, dy: -0.04 * h)
-        let m = min(w, h)
-        for i in 0..<26 {
+        guard let bay = PaintedBay.of(self) else { return }
+        let nh = bay.nearHeight * h, nw = nh * 1.5
+        let nx = bay.nearX0 * w - scroll * bay.nearSpeed * w, ny = h - nh
+        // fades as the close-up slides away
+        let shown = min(1, max(0, (nx + nw - 0.15 * w) / (0.45 * w)))
+        guard shown > 0.01 else { return }
+        let tt = UIAccessibility.isReduceMotionEnabled ? 2.0 : t
+        let k = nh / 1024, m = min(w, h)
+        for (i, g) in Place.tahoeGlints.enumerated() {
+            let x = nx + g.0 * k, y = ny + g.1 * k
+            guard x > -10, x < w + 10 else { continue }
             let seed = Double(i)
-            let depth = 0.4 + 0.6 * frac(seed * 0.618 + 0.13)
-            let fall = 0.010 + 0.014 * depth
-            let y = frac(frac(seed * 0.377 + 0.05) + tt * fall) * 0.96 * h
-            let x = frac(frac(seed * 0.731 + 0.31) - scroll * 0.02 * depth) * w + 0.012 * w * sin(tt * 0.4 + seed * 1.7)
-            if let z = zone, z.contains(CGPoint(x: x, y: y)) { continue }
-            let tw = 0.5 + 0.5 * sin(tt * (0.6 + 0.5 * frac(seed * 0.29)) + seed * 2.3)   // under half a beat a second
-            let a = (0.22 + 0.5 * tw * tw) * depth
-            let r = m * (0.0022 + 0.0026 * depth)
-            ctx.fill(Path(ellipseIn: CGRect(x: x - r, y: y - r, width: 2 * r, height: 2 * r)), with: .color(Color.white.opacity(a)))
-            if tw > 0.85 {
-                // a soft glint at its brightest
-                let g = r * 3.2
-                ctx.fill(Path(ellipseIn: CGRect(x: x - g, y: y - g, width: 2 * g, height: 2 * g)),
-                         with: .radialGradient(Gradient(colors: [Color.white.opacity(0.28 * depth * (tw - 0.85) / 0.15), .clear]),
-                                               center: CGPoint(x: x, y: y), startRadius: 0, endRadius: g))
-            }
+            // a slow swell, bright only for a short part of each cycle, so few glint at once
+            let ph = sin(tt * (0.35 + 0.25 * frac(seed * 0.29)) + seed * 2.3)
+            let tw = max(0, (ph - 0.55) / 0.45)
+            guard tw > 0.01 else { continue }
+            let a = 0.55 * tw * tw * shown
+            let r = m * 0.004
+            ctx.fill(Path(ellipseIn: CGRect(x: x - r * 3, y: y - r * 3, width: r * 6, height: r * 6)),
+                     with: .radialGradient(Gradient(colors: [Color.white.opacity(a * 0.5), .clear]),
+                                           center: CGPoint(x: x, y: y), startRadius: 0, endRadius: r * 3))
+            ctx.fill(Path(ellipseIn: CGRect(x: x - r * 0.6, y: y - r * 0.6, width: r * 1.2, height: r * 1.2)), with: .color(Color.white.opacity(a)))
         }
     }
 
