@@ -50,7 +50,7 @@ enum Place: String, CaseIterable {
         switch self {
         case .bigSur, .rio: return 0
         case .tahoe: return PlaceArt.has("tahoe_sky") ? 0 : 0.15
-        case .stPete: return 0.15
+        case .stPete: return PlaceArt.has("stpete_far") ? 0.3 : 0.15
         case .kohSamui: return 0.45
         case .cappadocia: return 0.55
         case .manila: return 0.8
@@ -71,7 +71,10 @@ enum Place: String, CaseIterable {
 
     /// where the basket rests before lift-off, as a share of the screen's height: on the grass
     /// in most places, and on Tahoe City's brick path, low on the screen, over the lake
-    var groundLine: Double { self == .tahoe && PlaceArt.has("tahoe_sky") ? 0.94 : Place.ground }
+    var groundLine: Double {
+        if let bay = PaintedBay.of(self), let g = bay.groundLine, PlaceArt.has(bay.prefix + "_sky") { return g }
+        return Place.ground
+    }
 
     // MARK: drawing
 
@@ -81,10 +84,6 @@ enum Place: String, CaseIterable {
         // painted layers, where the art has been added to the app, in place of the drawn ones
         if self == .bigSur, PlaceArt.has("bigsur_sky") {
             paintedBigSur(&ctx, w: w, h: h, s: scroll, t: t)
-            return
-        }
-        if self == .stPete, PlaceArt.has("stpete_sky") {
-            paintedStPete(&ctx, w: w, h: h, s: scroll, t: t)
             return
         }
         if self == .kohSamui, PlaceArt.has("samui_sky") {
@@ -155,7 +154,7 @@ enum Place: String, CaseIterable {
                 ctx.stroke(b, with: .color(rgb(0.15, 0.15, 0.2, 0.45)), lineWidth: 1.1)
             }
         }
-        let painted = (self == .bigSur && PlaceArt.has("bigsur_sky")) || (self == .stPete && PlaceArt.has("stpete_sky"))
+        let painted = (self == .bigSur && PlaceArt.has("bigsur_sky"))
             || (self == .kohSamui && PlaceArt.has("samui_sky")) || (self == .rio && PlaceArt.has("rio_sky"))
             || (PaintedBay.of(self).map { PlaceArt.has($0.prefix + "_sky") } ?? false)
         // haze where the land meets the sky
@@ -329,34 +328,6 @@ enum Place: String, CaseIterable {
         }
         if let near = PlaceArt.image("bigsur_near") {
             PlaceArt.strip(&ctx, lead: nil, then: near, bottom: 1.01 * h, height: 0.27 * h, offset: s * 0.25 * w, w: w)
-        }
-    }
-
-    /// St. Petersburg from painted layers: the sky fills the screen, downtown's skyline across the
-    /// bay drifts across (it never repeats: it eases to a stop at its far end), and the St. Pete
-    /// Pier passes once in front, faster, its promenade running on past both ends and easing away.
-    private func paintedStPete(_ ctx: inout GraphicsContext, w: Double, h: Double, s: Double, t: Double) {
-        if let sky = PlaceArt.image("stpete_sky") {
-            PlaceArt.sky(&ctx, sky, w: w, bottom: h, travel: farTravel(s, 0))
-        }
-        if let sk = PlaceArt.image("stpete_skyline") {
-            // the picture's first 1396 of 2256 rows are downtown; the rest is bay carried down
-            let picH = 0.30 * h
-            let fullH = picH * 2256 / 1396
-            let fullW = fullH * Double(sk.size.width / max(1, sk.size.height))
-            let maxOff = max(0, fullW - w)
-            // a normal game shows most of downtown: about 85% of the way across by the time you've
-            // flown 60, easing to a stop at the far end; still slower than the pier
-            let off = maxOff * (1 - exp(-s * 0.032))
-            ctx.draw(Image(uiImage: sk), in: CGRect(x: -off, y: 0.835 * h - picH, width: fullW, height: fullH))
-        }
-        if let pier = PlaceArt.image("stpete_pier") {
-            // the pier's own picture is 1508 of the image's 4868 columns, starting at 840
-            let ph = 0.38 * h
-            let allW = ph * Double(pier.size.width / max(1, pier.size.height))
-            let mainW = allW * 1508 / 4868, lead = allW * 840 / 4868
-            let x = 0.62 * w - 0.5 * mainW - s * 0.10 * w - lead
-            if x + allW > 0 { ctx.draw(Image(uiImage: pier), in: CGRect(x: x, y: h - ph, width: allW, height: ph)) }
         }
     }
 
@@ -979,6 +950,9 @@ struct PaintedBay {
     /// the near layer's bottom edge sits on the bottom of the screen (Tahoe City's path and its
     /// low wall), instead of its ground row sitting on the balloon's ground line
     var nearToBottom = false
+    /// where the basket rests before lift-off on the near layer, as a share of the screen's
+    /// height, when that isn't the usual grass line
+    var groundLine: Double? = nil
 
     static func of(_ place: Place) -> PaintedBay? {
         switch place {
@@ -1011,6 +985,19 @@ struct PaintedBay {
                                  nearHeight: 0.56, nearGroundRow: 915, nearX0: -0.30, nearSpeed: 0.24)
             bay.lmBaseY = 0.875
             bay.nearToBottom = true
+            bay.groundLine = 0.94
+            return bay
+        case .stPete:
+            // after sunset across Tampa Bay: the Dali and the Mahaffey, downtown and the Vinoy; the St.
+            // Pete Pier passes once, its building kept clear; Demens Landing's lawn, palms at the left
+            var bay = PaintedBay(prefix: "stpete", farW: 3072, farH: 454, farWater: 436, rowsPerScreen: 2000,
+                                 seaDrop: 4, lmHeight: 0.38, lmWater: 750, lmStart: 0.20, lmSpan: 0.62,
+                                 sacredPx: CGRect(x: 160, y: 100, width: 1050, height: 520),
+                                 nearHeight: 0.56, nearGroundRow: 830, nearX0: -0.20, nearSpeed: 0.24)
+            bay.lmBaseY = 0.86
+            bay.nearToBottom = true
+            bay.groundLine = 0.89
+            bay.farSacredPx = CGRect(x: 230, y: 240, width: 330, height: 180)   // the Dali
             return bay
         default: return nil
         }

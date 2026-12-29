@@ -133,7 +133,7 @@ enum Levels {
               intro: "Big Sur. Focus heats the burner and lifts you off the cliffs. Gulls cross your path; a bump only nudges you, so steer away.",
               place: .bigSur, obstacles: 3, key: "groundCrew", game: .flight),
         Level(n: 6, chapter: 1, name: "Bayfront", mode: .balloon, minutes: 2, fill: 70, hold: 20, share: 0.75,
-              intro: "Downtown St. Petersburg and the St. Pete Pier across the bay. Thread the balloon through the gates. Birds and kites only bump you here.", gates: 6,
+              intro: "St. Petersburg after sunset, from the lawn at Demens Landing past the Dali, downtown and the St. Pete Pier. Thread the balloon through the gates. Birds and kites only bump you here.", gates: 6,
               place: .stPete, obstacles: 5, key: "liftOff", game: .gates),
         Level(n: 7, chapter: 1, name: "Lantern Festival", mode: .balloon, minutes: 2, fill: 80, hold: 25, share: 0.75,
               intro: "Koh Samui, out past the Ang Thong islands and the Big Buddha. Gather the floating lanterns. From here on, touching a kite or a bird pops the balloon.", lanterns: 8,

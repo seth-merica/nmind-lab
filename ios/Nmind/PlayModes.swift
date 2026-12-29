@@ -878,7 +878,8 @@ final class PlayScene {
         if let z = statueZone {
             let left = Double(z.minX) * w, right = Double(z.maxX) * w, top = Double(z.minY) * h
             let free = by + statueLift          // where it would be without the lift
-            let want = (bx + 1.6 * R > left && bx - 1.6 * R < right) ? max(0, free + 1.9 * R - top) : 0
+            // only once it's up: on the ground it waits on its lift-off spot, even below a landmark
+            let want = aloft && (bx + 1.6 * R > left && bx - 1.6 * R < right) ? max(0, free + 1.9 * R - top) : 0
             statueLift += (want - statueLift) * min(1, dt / 0.3)
         } else {
             statueLift *= exp(-dt / 0.4)
