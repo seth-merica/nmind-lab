@@ -14,7 +14,7 @@ struct HomeView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 6) {
-                Text("NMIND v\(AppInfo.version) · FACE ID CAMERA")
+                Text(Build.debug ? "NMIND v\(AppInfo.version) · FACE ID CAMERA" : "NMIND")
                     .font(.caption2.weight(.semibold)).tracking(1.2)
                     .foregroundStyle(Palette.teal)
                 Text("Calm focus, one level at a time")
@@ -57,6 +57,7 @@ struct HomeView: View {
 
             freeFlow
 
+            #if DEBUG
             VStack(alignment: .leading, spacing: 4) {
                 Toggle(isOn: $store.devMode) {
                     Text("Developer mode").font(.footnote.weight(.semibold)).foregroundStyle(Palette.foam)
@@ -67,7 +68,8 @@ struct HomeView: View {
                     .font(.caption).foregroundStyle(Palette.mist)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            Button(action: { engine.start(calibrate: true) }) {
+            #endif
+            Button(action: { Consent.shared.whenAgreed { engine.start(calibrate: true) } }) {
                 Text(Engine.isCalibrated ? "Recalibrate eyes" : "Your first level starts with about seven seconds of eye calibration, once")
                     .font(.footnote)
                     .foregroundStyle(Engine.isCalibrated ? Palette.teal : Palette.mist)
@@ -77,10 +79,19 @@ struct HomeView: View {
             if !engine.message.isEmpty {
                 Text(engine.message).font(.footnote).foregroundStyle(Palette.alert)
                     .fixedSize(horizontal: false, vertical: true)
+                if engine.cameraOff {
+                    Button(action: openAppSettings) {
+                        Text("Open Settings")
+                            .font(.subheadline.weight(.semibold)).foregroundStyle(Palette.foam)
+                            .frame(maxWidth: .infinity).padding(.vertical, 11)
+                            .overlay(RoundedRectangle(cornerRadius: 12).stroke(Palette.teal, lineWidth: 1))
+                    }
+                }
             }
-            Text("Everything runs on this iPhone. Your face is read only to measure focus and calm, nothing is recorded, and your progress stays on this phone.")
+            Text("Everything runs on this iPhone. The camera follows your eyes and face while you play; camera images are never saved or sent. Your eye calibration and progress stay on this phone.")
                 .font(.caption).foregroundStyle(Palette.mist.opacity(0.8))
                 .fixedSize(horizontal: false, vertical: true)
+            AppLinksRow()
         }
         .padding(22)
         .background(RoundedRectangle(cornerRadius: 22).fill(Palette.glass))
@@ -146,7 +157,7 @@ struct HomeView: View {
             Text("\(lv.goal) · about \(minutes(lv.minutes)) · ★★★ for \(lv.threeStar)")
                 .font(.caption).foregroundStyle(Palette.mist)
                 .fixedSize(horizontal: false, vertical: true)
-            Button(action: { journey.play(lv, engine: engine, field: field) }) {
+            Button(action: { Consent.shared.whenAgreed { journey.play(lv, engine: engine, field: field) } }) {
                 Text(st > 0 ? "Play level \(lv.n) again" : "Play level \(lv.n)")
                     .font(.headline).foregroundStyle(Palette.bg)
                     .frame(maxWidth: .infinity).padding(.vertical, 14)
@@ -188,7 +199,7 @@ struct HomeView: View {
                 }
                 .accessibilityLabel(soundOn ? "Sound on" : "Sound off")
             }
-            Button(action: { journey.playFree(engine: engine, field: field) }) {
+            Button(action: { Consent.shared.whenAgreed { journey.playFree(engine: engine, field: field) } }) {
                 Text("Start free flow")
                     .font(.subheadline.weight(.semibold)).foregroundStyle(Palette.foam)
                     .frame(maxWidth: .infinity).padding(.vertical, 11)

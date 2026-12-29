@@ -24,6 +24,31 @@ final class Soundscape {
     private init() {
         enabled = UserDefaults.standard.object(forKey: Soundscape.key) as? Bool ?? true
         synth.enabled = enabled ? 1 : 0
+        // a call, an alarm, Siri or a change of headphones stops the audio engine; it starts again
+        // by itself when the interruption is over, if a session is still on
+        let nc = NotificationCenter.default
+        nc.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: nil) { [weak self] n in
+            guard let raw = n.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+                  AVAudioSession.InterruptionType(rawValue: raw) == .ended else { return }
+            self?.resume()
+        }
+        nc.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil) { [weak self] _ in
+            self?.resume()
+        }
+        nc.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: nil, queue: nil) { [weak self] _ in
+            self?.resume()
+        }
+    }
+
+    /// The app left the screen or a call came in: the sound pauses where it is.
+    func suspend() {
+        audioQ.async { if self.engine.isRunning { self.engine.pause() } }
+    }
+
+    /// Back again, or the interruption is over: the sound carries on if a session is still on.
+    func resume() {
+        guard synth.running > 0 else { return }
+        audioQ.async { self.startEngine() }
     }
 
     func setEnabled(_ on: Bool) {

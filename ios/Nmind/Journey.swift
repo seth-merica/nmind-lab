@@ -151,6 +151,8 @@ final class Journey: ObservableObject {
         if !running && wasRunning { end() }
         wasRunning = running
         guard running else { return }
+        // the app is in the background or a call came in: the level waits as it is
+        if engine.suspended { return }
 
         let p = engine.panel
         let reading = p.mode == .reading
@@ -319,6 +321,8 @@ final class Journey: ObservableObject {
         }
         if tier >= 2 { kinds.append(.heart) }
         if !heartOK { kinds.removeAll { $0 == .heart } }
+        // the heart-rate challenge is a test readout, not something the App Store build can promise
+        if !Build.debug { kinds.removeAll { $0 == .heart } }
         if kinds.count > 1 { kinds.removeAll { $0 == lastKind } }
         guard let k = kinds.randomElement() else { return }
         lastKind = k
@@ -392,6 +396,12 @@ final class Journey: ObservableObject {
         run = nil
         field.worldOffset = 0
         engine.start()
+    }
+
+    /// Back from the background or a call: a word to settle in again.
+    func welcomeBack() {
+        guard wasRunning else { return }
+        show(Banner(title: "Welcome back", detail: "Rest your eyes on the center and carry on where you left off.", tone: .info), for: 4)
     }
 
     /// Clears the end-of-level card.

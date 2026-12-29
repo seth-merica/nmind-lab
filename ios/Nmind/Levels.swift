@@ -308,7 +308,12 @@ final class LevelStore: ObservableObject {
            let st = try? JSONDecoder().decode(PlayStreak.self, from: d) {
             streak = st
         }
+        // Developer mode is for Run in Xcode only; an App Store build ignores a saved one
+        #if DEBUG
         devMode = UserDefaults.standard.bool(forKey: LevelStore.devKey)
+        #else
+        devMode = false
+        #endif
         selected = 1
         selected = nextUp
     }
@@ -349,7 +354,7 @@ final class LevelStore: ObservableObject {
     var totalStars: Int { Levels.all.reduce(0) { $0 + stars($1.n) } }
     /// open once the one before it is finished; a level you've already finished stays open even
     /// when new levels are added ahead of it (the Grove came in before The Void)
-    func unlocked(_ n: Int) -> Bool { devMode || n == 1 || stars(n - 1) > 0 || stars(n) > 0 }
+    func unlocked(_ n: Int) -> Bool { (Build.debug && devMode) || n == 1 || stars(n - 1) > 0 || stars(n) > 0 }
     /// the first level not yet finished, or the last one
     var nextUp: Int { Levels.all.first { stars($0.n) == 0 }?.n ?? Levels.all.count }
 

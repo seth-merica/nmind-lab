@@ -62,7 +62,7 @@ A SwiftUI version of Nmind that tracks your face with ARKit on the Face ID (True
 - Pupil size. iOS does not give apps the raw infrared image, only the finished face model, so pupils can't be measured here either.
 - The pulse still comes from skin color on the front color camera. It is a hint and needs light on your face.
 
-Everything runs on the phone. No frames, images or numbers are saved or sent.
+Everything runs on the phone. Camera images are never saved or sent. The eye calibration and your progress are kept on the phone.
 
 ### Install on your iPhone from a Mac (free Apple ID)
 

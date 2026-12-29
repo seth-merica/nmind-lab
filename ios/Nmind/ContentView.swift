@@ -4,7 +4,7 @@ import SwiftUI
 /// Shown on screen so you can tell which build is on the phone. Kept here, not in the Xcode
 /// project file, so updates never touch the file that holds your signing settings.
 enum AppInfo {
-    static let version = "0.53"
+    static let version = "0.54"
 }
 
 enum Palette {
@@ -109,6 +109,8 @@ struct ContentView: View {
     @State private var toast = ""
     @State private var soundOn = Soundscape.shared.enabled
     @Environment(\.accessibilityReduceMotion) private var reduce
+    @Environment(\.scenePhase) private var phase
+    @ObservedObject private var consent = Consent.shared
 
     var body: some View {
         ZStack {
@@ -198,8 +200,26 @@ struct ContentView: View {
                 }
                 .transition(.opacity)
             }
+
+            // the consent screen, before the camera reads a face for the first time
+            if consent.asking {
+                ConsentView()
+                    .transition(.opacity)
+            }
         }
+        .animation(.easeInOut(duration: 0.3), value: consent.asking)
         .background(Palette.bg)
+        .onChange(of: phase) { _, now in
+            // the background, a call, Control Center: everything waits, then carries on
+            if now == .active {
+                let away = engine.resume()
+                Soundscape.shared.resume()
+                if away > 2 { journey.welcomeBack() }
+            } else {
+                engine.suspend()
+                Soundscape.shared.suspend()
+            }
+        }
         .onReceive(ticker) { _ in
             journey.tick(dt: 0.25, engine: engine, field: drawState.field)
         }
@@ -215,7 +235,7 @@ struct ContentView: View {
 
     /// Developer mode's Finish button, while a level is on.
     private var devFinishAction: (() -> Void)? {
-        guard LevelStore.shared.devMode, let r = journey.run else { return nil }
+        guard Build.debug, LevelStore.shared.devMode, let r = journey.run else { return nil }
         return { r.finishNow() }
     }
 
@@ -322,7 +342,7 @@ struct SummaryCard: View {
                 Text("\(summary.dives) dive\(summary.dives == 1 ? "" : "s") into the void")
                     .font(.footnote).foregroundStyle(Palette.mist)
             }
-            if let a = summary.pulseStart, let b = summary.pulseEnd {
+            if Build.debug, let a = summary.pulseStart, let b = summary.pulseEnd {
                 Text("Pulse hint \(a) → \(b)\(b < a ? ", settling as you went" : "")")
                     .font(.footnote).foregroundStyle(Palette.mist)
             }
@@ -337,7 +357,7 @@ struct SummaryCard: View {
                     .frame(maxWidth: .infinity).padding(.vertical, 14)
                     .background(RoundedRectangle(cornerRadius: 14).fill(Palette.teal))
             }
-            Text("Kept on this iPhone only. Pulse is a visual hint, not a health reading.")
+            Text(Build.debug ? "Kept on this iPhone only. Pulse is a visual hint, not a health reading." : "Kept on this iPhone only.")
                 .font(.caption).foregroundStyle(Palette.mist.opacity(0.8))
         }
         .padding(22)
@@ -401,7 +421,7 @@ struct RunningOverlay: View {
             HStack(alignment: .center) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Nmind").font(.headline).foregroundStyle(Palette.foam)
-                    Text("v\(AppInfo.version)\(clock.isEmpty ? "" : " · " + clock)")
+                    Text(Build.debug ? "v\(AppInfo.version)\(clock.isEmpty ? "" : " · " + clock)" : clock)
                         .font(.system(.caption2, design: .monospaced)).foregroundStyle(Palette.mist)
                 }
                 Spacer()
@@ -417,12 +437,14 @@ struct RunningOverlay: View {
                 }
                 .accessibilityLabel(soundOn ? "Sound on" : "Sound off")
                 if let f = devFinish { pill("Finish", f) }
+                #if DEBUG
                 pill(showPanel ? "Hide view" : "Camera view") { showPanel.toggle() }
+                #endif
                 pill("Stop") { engine.stop() }
             }
             .padding(.horizontal, 16)
 
-            if showPanel {
+            if Build.debug && showPanel {
                 SignalPanel(panel: panel)
                     .padding(.horizontal, 12)
                     .transition(.opacity)
@@ -435,7 +457,9 @@ struct RunningOverlay: View {
                     stat("\(Int((panel.F * 100).rounded()))%", "focus")
                     stat(calmShort, "calm")
                     stat("\(panel.depth + 1) · \(VoidWorld.name(panel.depth).components(separatedBy: " ").first ?? "")", "depth · best \(max(best, panel.depth) + 1)")
+                    #if DEBUG
                     stat(panel.heart.map { panel.heartDrop >= 2 ? "\($0) ↓\(panel.heartDrop)" : "\($0)" } ?? "—", "heart")
+                    #endif
                 }
                 GeometryReader { g in
                     ZStack(alignment: .leading) {

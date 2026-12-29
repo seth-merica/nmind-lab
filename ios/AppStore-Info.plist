@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
+	<key>NSCameraUsageDescription</key>
+	<string>Nmind uses the front camera to follow your eyes and face while you play, so your gaze steers the game and a relaxed face moves you forward. Camera images are never saved or sent. Your eye calibration is kept on this iPhone.</string>
+	<key>UIRequiredDeviceCapabilities</key>
+	<array>
+		<string>arm64</string>
+		<string>front-facing-camera</string>
+		<string>iphone-ipad-minimum-performance-a12</string>
+	</array>
+</dict>
+</plist>

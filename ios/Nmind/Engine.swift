@@ -3,9 +3,10 @@ import Combine
 import CoreMotion
 import UIKit
 
-// Reads the face with ARKit on the Face ID (TrueDepth) camera: head pose, eye rotation,
-// the 52 expression scores, and (as a hint) skin colour from the front colour camera for the
-// pulse. Everything stays on the phone. No frames, images or numbers are saved or sent.
+// Reads the face with ARKit on the front camera: head pose, eye rotation, the 52 expression
+// scores, and (as a hint) skin colour from the front colour camera for the pulse. Everything stays
+// on the phone. No frames or images are saved or sent; only the eye calibration (GazeCal) and
+// progress are kept, on the phone.
 
 private func clamp(_ x: Double, _ a: Double, _ b: Double) -> Double { min(b, max(a, x)) }
 
@@ -64,6 +65,13 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate {
     @Published var calibDot = CalibDot()
     /// what the calibration came to, shown once when it ends
     @Published var calibResult = ""
+    /// camera access is turned off in Settings
+    @Published var cameraOff = false
+    /// the app is in the background or a call came in: the camera is paused and the level waits
+    @Published private(set) var suspended = false
+    private var suspendedAt = Date.distantPast
+    private var suspendedInCalibration = false
+    private var lastConfig: ARFaceTrackingConfiguration?
 
     /// read by the canvas on the main thread
     var live = Live()
@@ -164,9 +172,13 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate {
     /// calibration; after that the saved one is used straight away.
     func start(calibrate: Bool = false) {
         guard Engine.supported else {
-            message = "This iPhone has no Face ID camera, so Nmind can't track your face."
+            message = "This device can't track your face, so Nmind can't be played on it."
             return
         }
+        // never before the consent screen has been answered with Agree
+        guard Consent.shared.agreed else { Consent.shared.asking = true; return }
+        cameraOff = false
+        suspended = false
         let cfg = ARFaceTrackingConfiguration()
         cfg.isLightEstimationEnabled = true
         cfg.maximumNumberOfTrackedFaces = min(2, ARFaceTrackingConfiguration.supportedNumberOfTrackedFaces)
@@ -189,6 +201,7 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate {
             motionMgr.deviceMotionUpdateInterval = 1.0 / 60
             motionMgr.startDeviceMotionUpdates()
         }
+        lastConfig = cfg
         session.run(cfg, options: [.resetTracking, .removeExistingAnchors])
         message = ""
         running = true
@@ -196,6 +209,7 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate {
     }
 
     func stop() {
+        suspended = false
         session.pause()
         motionMgr.stopDeviceMotionUpdates()
         queue.async { self.calRun = nil }
@@ -203,6 +217,44 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate {
         running = false
         live = Live()
         UIApplication.shared.isIdleTimerDisabled = false
+    }
+
+    /// The app went to the background, a call came in or Control Center opened: pause the camera
+    /// and the motion sensors, and let the level wait with no face in view.
+    func suspend() {
+        guard running, !suspended else { return }
+        suspended = true
+        suspendedAt = Date()
+        suspendedInCalibration = calibrating
+        session.pause()
+        motionMgr.stopDeviceMotionUpdates()
+        // after any frame still on its way, so nothing stale is left on screen
+        queue.async {
+            DispatchQueue.main.async {
+                guard self.suspended else { return }
+                var l = self.live
+                l.mode = .away; l.travel = 0; l.surge = 0; l.steering = false
+                self.live = l
+                self.panel.mode = .away
+            }
+        }
+    }
+
+    /// Back in the app: the camera picks up where it was. A calibration that was cut off starts
+    /// again from the beginning. Returns how long the app was away, in seconds (0 if it wasn't).
+    @discardableResult
+    func resume() -> Double {
+        guard suspended else { return 0 }
+        suspended = false
+        let away = Date().timeIntervalSince(suspendedAt)
+        guard running else { return 0 }
+        if suspendedInCalibration && calibrating {
+            start(calibrate: true)
+            return away
+        }
+        if motionMgr.isDeviceMotionAvailable { motionMgr.startDeviceMotionUpdates() }
+        if let cfg = lastConfig { session.run(cfg, options: []) }
+        return away
     }
 
     /// A reward: travel faster for a while, as long as you stay with it.
@@ -284,12 +336,14 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate {
 
     func session(_ session: ARSession, didFailWithError error: Error) {
         let text: String
-        if let e = error as? ARError, e.code == .cameraUnauthorized {
-            text = "Camera access is off. Turn it on in Settings, Nmind, Camera, then tap Start again."
+        let off = (error as? ARError)?.code == .cameraUnauthorized
+        if off {
+            text = "Camera access is off. Turn it on in Settings, then tap Play again."
         } else {
             text = "The camera stopped: \(error.localizedDescription)"
         }
         DispatchQueue.main.async {
+            self.cameraOff = off
             self.message = text
             self.stop()
         }
