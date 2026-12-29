@@ -71,6 +71,17 @@ enum Place: String, CaseIterable {
 
     /// where the basket rests before lift-off, as a share of the screen's height: on the grass
     /// in most places, and on Tahoe City's brick path, low on the screen, over the lake
+    /// The scenery here moves left to right as you fly (Big Sur, flying north along the coast,
+    /// north on the left); everywhere else it moves right to left. Lanterns, gates, birds and the
+    /// other balloons come in from the same side the scenery does.
+    var flowsRight: Bool {
+        if let bay = PaintedBay.of(self), PlaceArt.has(bay.prefix + "_sky") { return bay.flowsRight }
+        return false
+    }
+
+    /// an x on screen, mirrored where the scenery flows left to right
+    func flowX(_ x: Double, _ w: Double) -> Double { flowsRight ? w - x : x }
+
     var groundLine: Double {
         if let bay = PaintedBay.of(self), let g = bay.groundLine, PlaceArt.has(bay.prefix + "_sky") { return g }
         return Place.ground
@@ -143,7 +154,7 @@ enum Place: String, CaseIterable {
         if !night {
             for i in 0..<7 {
                 let seed = Double(i)
-                let x = loopX(0.3 + seed * 0.035, scroll * 0.5 + t * 0.012, 0.06, 1.8, w)
+                let x = flowX(loopX(0.3 + seed * 0.035, scroll * 0.5 + t * 0.012, 0.06, 1.8, w), w)
                 let y = (0.30 + 0.02 * sin(seed * 2.1)) * h + seed * 3
                 let span = 4.0 + seed * 0.3
                 let flap = sin(t * 4 + seed)
@@ -504,7 +515,7 @@ enum Place: String, CaseIterable {
         for i in 0..<count {
             let seed = Double(i)
             let depth = 0.35 + 0.65 * frac(seed * 0.618 + 0.21)            // 0.35 far, 1 nearer
-            let x = loopX(frac(seed * 0.377 + 0.1) * 1.6, scroll + t * 0.006 * (1 + seed * 0.2), 0.02 + 0.04 * depth, 1.6, w)
+            let x = flowX(loopX(frac(seed * 0.377 + 0.1) * 1.6, scroll + t * 0.006 * (1 + seed * 0.2), 0.02 + 0.04 * depth, 1.6, w), w)
             let lowest = self == .kohSamui || self == .rio || self == .manila || self == .cappadocia ? 0.20 : 0.38   // high, clear of the sacred landmarks
             var y = (0.22 + lowest * frac(seed * 0.83 + 0.4)) * h + 6 * sin(t * 0.3 + seed)
             // Cappadocia at dawn: the other balloons lift off around you and rise through the flight
@@ -953,6 +964,9 @@ struct PaintedBay {
     /// where the basket rests before lift-off on the near layer, as a share of the screen's
     /// height, when that isn't the usual grass line
     var groundLine: Double? = nil
+    /// the flight goes the other way: the far strip starts at its right end and slides right, the
+    /// landmark comes in from the left, and the close-up's hidden end is off the right edge
+    var flowsRight = false
 
     static func of(_ place: Place) -> PaintedBay? {
         switch place {
@@ -1009,16 +1023,18 @@ struct PaintedBay {
         let k = lmHeight * h / 1024
         let lw = 1536 * k, lh = 1024 * k
         let u = min(1, max(0, (p - lmStart) / lmSpan))
-        let x = w * 1.15 - u * (w * 1.15 + lw + 20)
+        let x0 = w * 1.15 - u * (w * 1.15 + lw + 20)
+        let x = flowsRight ? w - x0 - lw : x0
         return CGRect(x: x, y: lmBaseY * h - lmWater * k, width: lw, height: lh)
     }
 
     /// the far strip's left edge and top on screen
     func farOrigin(w: Double, h: Double, scroll s: Double, progress p: Double) -> (x: Double, y: Double, k: Double) {
         let k = h / rowsPerScreen
-        let ox = max(0, farW * k - w) * farTravel(s, p)
+        let room = max(0, farW * k - w)
+        let ox = room * farTravel(s, p)
         let top = farToBottom ? h - farH * k : PaintedBay.horizon * h - farWater * k
-        return (-ox, top, k)
+        return (flowsRight ? -(room - ox) : -ox, top, k)
     }
 
     func farSacred(w: Double, h: Double, scroll s: Double, progress p: Double) -> CGRect? {
@@ -1042,7 +1058,8 @@ struct PaintedBay {
         let hz = farToBottom ? fo.y + farWater * fo.k : PaintedBay.horizon * h
         if let sky = PlaceArt.image(prefix + "_sky") {
             let areaH = hz + 0.02 * h
-            let r = PlaceArt.sky(&ctx, sky, w: w, bottom: areaH, travel: farTravel(s, p))
+            let tr = farTravel(s, p)
+            let r = PlaceArt.sky(&ctx, sky, w: w, bottom: areaH, travel: flowsRight ? 1 - tr : tr)
             if farToBottom {
                 // the land's top edge dips below the horizon in places (around Mount Erciyes), so the
                 // sky carries on a little further down: its own lowest rows, mirrored, so it runs on
@@ -1070,7 +1087,8 @@ struct PaintedBay {
         }
         if let near = PlaceArt.image(prefix + "_near") {
             let nh = nearHeight * h, nw = nh * 1.5
-            let x = nearX0 * w - s * nearSpeed * w
+            let x0 = nearX0 * w - s * nearSpeed * w
+            let x = flowsRight ? w - x0 - nw : x0
             let top = nearToBottom ? h - nh : (Place.ground + 0.02) * h - nh * nearGroundRow / 1024
             if x + nw > 0 { ctx.draw(Image(uiImage: near), in: CGRect(x: x, y: top, width: nw, height: nh)) }
         }

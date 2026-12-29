@@ -786,6 +786,9 @@ final class PlayScene {
         // lanterns and gates float in from ahead, spaced over the flight
         // while a sacred landmark is near or on screen, everything stays above it
         let ceilY = statueZone.map { Double($0.minY) - 0.06 }
+        // which way things come: from the right (dir 1), or from the left where the scenery flows right
+        let dir: Double = (lv.place?.flowsRight ?? false) ? -1 : 1
+        func inX(_ x: Double) -> Double { dir > 0 ? x : 1 - x }
         let total = lv.lanterns + lv.gates
         if total > 0 && spawnedLanterns + spawnedGates < total && aloftTime >= nextSpawn {
             nextSpawn = aloftTime + max(6, lv.fill * 0.7 / Double(total))
@@ -793,11 +796,11 @@ final class PlayScene {
             if (gatesDue || spawnedLanterns >= lv.lanterns) && spawnedGates < lv.gates {
                 spawnedGates += 1
                 let top = min(0.60, max(0.30, ceilY ?? 0.60))
-                things.append(Thing(kind: .gate, x: 1.15, y: Double.random(in: min(0.28, top - 0.02)...top), born: t, seed: Double.random(in: 0...1)))
+                things.append(Thing(kind: .gate, x: inX(1.15), y: Double.random(in: min(0.28, top - 0.02)...top), born: t, seed: Double.random(in: 0...1)))
             } else {
                 spawnedLanterns += 1
                 let top = min(0.62, max(0.26, ceilY ?? 0.62))
-                things.append(Thing(kind: .lantern, x: 1.1, y: Double.random(in: min(0.22, top - 0.02)...top), born: t, seed: Double.random(in: 0...1)))
+                things.append(Thing(kind: .lantern, x: inX(1.1), y: Double.random(in: min(0.22, top - 0.02)...top), born: t, seed: Double.random(in: 0...1)))
             }
         }
         // obstacles, from the place: birds, kites or rock spires
@@ -808,13 +811,13 @@ final class PlayScene {
             let ob = kinds[Int.random(in: 0..<kinds.count)]
             let top = min(0.60, max(0.24, ceilY ?? 0.60))
             let y = ob == .spire ? Double.random(in: 0.40...0.56) : Double.random(in: min(0.20, top - 0.02)...top)
-            things.append(Thing(kind: .obstacle, x: 1.2, y: y, born: t, seed: Double.random(in: 0...1), ob: ob))
+            things.append(Thing(kind: .obstacle, x: inX(1.2), y: y, born: t, seed: Double.random(in: 0...1), ob: ob))
         }
 
         let drift = dt * (0.035 + 0.13 * speed)
         for i in things.indices where [.lantern, .gate, .obstacle].contains(things[i].kind) && things[i].state == 0 {
             let oldX = things[i].x
-            things[i].x -= drift + (things[i].kind == .obstacle && things[i].ob == .birds ? 0.03 * dt : 0)
+            things[i].x -= dir * (drift + (things[i].kind == .obstacle && things[i].ob == .birds ? 0.03 * dt : 0))
             if things[i].kind != .obstacle || things[i].ob != .spire {
                 // wind from tension pushes them up and down, so they're harder to meet
                 things[i].y = cl(things[i].y + gust * 0.05 * dt * sin(t * 0.8 + things[i].seed * 6), 0.16, 0.64)
@@ -830,11 +833,12 @@ final class PlayScene {
                     things[i].state = 1; things[i].doneAt = t; r.collected += 1; gotLanterns += 1
                     Soundscape.shared.steer()
                     sparkBurst(at: CGPoint(x: things[i].x * w, y: things[i].y * h), count: 20, speed: 0.25, hearts: false)
-                } else if things[i].x < -0.1 {
+                } else if inX(things[i].x) < -0.1 {
                     things[i].state = 2; things[i].doneAt = t; r.missed += 1
                 }
             case .gate:
-                if oldX * w >= bx && things[i].x * w < bx {
+                let passed = dir > 0 ? (oldX * w >= bx && things[i].x * w < bx) : (oldX * w <= bx && things[i].x * w > bx)
+                if passed {
                     if abs(by / h - things[i].y) < 0.085 && !popped {
                         things[i].state = 1; r.collected += 1; gotGates += 1
                         Soundscape.shared.cleared()
@@ -844,7 +848,7 @@ final class PlayScene {
                     things[i].doneAt = t
                 }
             case .obstacle:
-                if things[i].x < -0.25 { things[i].state = 2; things[i].doneAt = t }
+                if inX(things[i].x) < -0.25 { things[i].state = 2; things[i].doneAt = t }
             case .orb, .star, .comet, .mote: break
             }
         }
@@ -962,10 +966,12 @@ final class PlayScene {
             sticks.move(to: CGPoint(x: x, y: y - s)); sticks.addLine(to: CGPoint(x: x, y: y + s * 1.2))
             sticks.move(to: CGPoint(x: x - s * 0.7, y: y)); sticks.addLine(to: CGPoint(x: x + s * 0.7, y: y))
             ctx.stroke(sticks, with: .color(Color.black.opacity(0.35 * fade)), lineWidth: 1)
+            // the tail trails behind, away from where the kite is heading
+            let back: Double = place.flowsRight ? -1 : 1
             var tail = Path()
             tail.move(to: CGPoint(x: x, y: y + s * 1.2))
             for j in 1...6 {
-                tail.addLine(to: CGPoint(x: x + Double(j) * s * 0.35, y: y + s * 1.2 + Double(j) * s * 0.3 + 5 * sin(t * 3 + Double(j))))
+                tail.addLine(to: CGPoint(x: x + back * Double(j) * s * 0.35, y: y + s * 1.2 + Double(j) * s * 0.3 + 5 * sin(t * 3 + Double(j))))
             }
             ctx.stroke(tail, with: .color(Color(hue: frac(hue + 0.5), saturation: 0.7, brightness: 1).opacity(0.8 * fade)), lineWidth: 2)
         case .spire:
