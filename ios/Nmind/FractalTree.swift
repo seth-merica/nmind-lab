@@ -66,7 +66,7 @@ enum TreeOverlay: String, Codable, CaseIterable, Identifiable {
     var name: String { self == .none ? "Bare" : (self == .leaves ? "Leaves" : "Blossoms") }
 }
 
-/// How the player has shaped their tree. Kept on this phone.
+/// The tree's shape. Every Grove tree uses the species' own shape; there is nothing to set.
 struct TreeStyle: Codable, Equatable {
     var angle = 24.0          // degrees between a branch and each child
     var depth = 9             // how many times it splits
@@ -76,12 +76,6 @@ struct TreeStyle: Codable, Equatable {
     var overlay = TreeOverlay.blossoms
     var seed: UInt64 = 7
 
-    private static let key = "nmind.tree.v1"
-    static func load() -> TreeStyle {
-        guard let d = UserDefaults.standard.data(forKey: key), let s = try? JSONDecoder().decode(TreeStyle.self, from: d) else { return TreeStyle() }
-        return s
-    }
-    func save() { if let d = try? JSONEncoder().encode(self) { UserDefaults.standard.set(d, forKey: TreeStyle.key) } }
 }
 
 /// A small, fast, repeatable random source (SplitMix64).
@@ -287,6 +281,10 @@ final class FractalTree {
     private(set) var foot = CGPoint.zero
     /// the trunk length in points, as last drawn
     private(set) var lastScale = 100.0
+    /// space kept clear above the crown, as a fraction of the screen's height (text sits there)
+    var topMargin = 0.05
+    /// each limb as last drawn: start, bend point, end and how far through the tree it is (0 trunk, 1 twig)
+    private(set) var limbs: [(s: CGPoint, c: CGPoint, e: CGPoint, depth: Double)] = []
     /// how far `grow` runs before the tree is fully grown
     private(set) var fullGrow = 10.0
     private var maxDepth = 9
@@ -444,7 +442,7 @@ final class FractalTree {
     /// The trunk length in points that fits the grown tree in `bounds` above `origin`.
     func fittedScale(origin: CGPoint, bounds: CGSize) -> Double {
         let w = Double(bounds.width), h = Double(bounds.height)
-        return max(1, min(species.maxScale * h, 0.46 * w / reachX, (Double(origin.y) - 0.05 * h) / reachUp))
+        return max(1, min(species.maxScale * h, 0.46 * w / reachX, (Double(origin.y) - topMargin * h) / reachUp))
     }
 
     struct Layout {
@@ -541,6 +539,11 @@ final class FractalTree {
         let L = layout(origin: origin, scale: scale, look: look, t: t)
         ends = L.e
         foot = origin
+        let md = Double(max(1, maxDepth))
+        limbs.removeAll(keepingCapacity: true)
+        for i in branches.indices where L.f[i] > 0.05 {
+            limbs.append((s: L.s[i], c: L.c[i], e: L.e[i], depth: Double(branches[i].depth) / md))
+        }
         let pal = look.palette ?? style.palette
         let ox = Double(origin.x), oy = Double(origin.y)
         func color(_ c: TreePalette.RGB, _ k: Double = 1, _ a: Double = 1) -> Color {
@@ -1135,90 +1138,3 @@ enum TreeSetting {
 }
 
 /// The tree on its own, growing as it appears, for the start screen's tree panel.
-struct TreePreview: View {
-    let style: TreeStyle
-    let species: TreeSpecies
-    let grownAt: Date
-    @State private var tree = FractalTree(TreeStyle())
-
-    var body: some View {
-        TimelineView(.animation) { tl in
-            Canvas { ctx, size in
-                tree.update(style, species: species)
-                let t = tl.date.timeIntervalSinceReferenceDate
-                let since = tl.date.timeIntervalSince(grownAt)
-                let full = tree.fullGrow
-                // grows over about four seconds, quick at first and easing in
-                let g = full * (1 - pow(1 - min(1, since / 4.0), 2))
-                let w = Double(size.width), h = Double(size.height)
-                TreeSetting.draw(&ctx, size: size, t: t, species: species)
-                tree.draw(&ctx, origin: CGPoint(x: w / 2, y: h * species.groundY), bounds: size,
-                          look: TreeLook(grow: g, wind: style.wind), t: t)
-            }
-        }
-    }
-}
-
-/// The start screen's tree panel: shape your tree, watch it grow, and regrow it anew.
-struct TreeShaper: View {
-    let species: TreeSpecies
-    @State private var style = TreeStyle.load()
-    @State private var grownAt = Date()
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("SHAPE YOUR TREE").font(.caption2.weight(.semibold)).tracking(1.2).foregroundStyle(Palette.teal)
-                Spacer()
-                Button(action: { style.seed = UInt64.random(in: 1...UInt64(Int32.max)); grownAt = Date() }) {
-                    Label("Regenerate", systemImage: "arrow.triangle.2.circlepath")
-                        .font(.footnote.weight(.semibold)).foregroundStyle(Palette.foam)
-                        .padding(.horizontal, 12).padding(.vertical, 6)
-                        .background(Capsule().fill(Palette.current.opacity(0.6)))
-                }
-            }
-            Text("\(species.name) · \(species.home)").font(.footnote).foregroundStyle(Palette.mist)
-            TreePreview(style: style, species: species, grownAt: grownAt)
-                .frame(height: 320)
-                .clipShape(RoundedRectangle(cornerRadius: 14))
-            slider("Branch angle", value: $style.angle, range: 12...40, text: "\(Int(style.angle))°")
-            slider("Depth", value: Binding(get: { Double(style.depth) }, set: { style.depth = Int($0.rounded()) }), range: 6...10, step: 1,
-                   text: "\(style.depth)")
-            slider("Branch length", value: $style.ratio, range: 0.62...0.82, text: "\(Int((style.ratio * 100).rounded()))%")
-            slider("Wind", value: $style.wind, range: 0...1, text: style.wind < 0.05 ? "Still" : "\(Int((style.wind * 100).rounded()))%")
-            HStack(spacing: 8) {
-                ForEach(TreePalette.allCases) { p in
-                    Button(action: { style.palette = p }) {
-                        VStack(spacing: 4) {
-                            HStack(spacing: 2) { ForEach(0..<p.swatch.count, id: \.self) { i in Circle().fill(p.swatch[i]).frame(width: 9, height: 9) } }
-                            Text(p.name).font(.caption2).foregroundStyle(style.palette == p ? Palette.foam : Palette.mist)
-                        }
-                        .padding(.vertical, 6).frame(maxWidth: .infinity)
-                        .background(RoundedRectangle(cornerRadius: 10).stroke(style.palette == p ? Palette.teal : Palette.current, lineWidth: style.palette == p ? 1.5 : 1))
-                    }
-                }
-            }
-            Picker("Overlay", selection: $style.overlay) {
-                ForEach(TreeOverlay.allCases) { o in Text(o.name).tag(o) }
-            }
-            .pickerStyle(.segmented)
-        }
-        .padding(14)
-        .background(RoundedRectangle(cornerRadius: 16).fill(Palette.current.opacity(0.35)))
-        .onChange(of: style) { _, s in s.save() }
-        .onChange(of: style.depth) { _, _ in grownAt = Date() }
-        .onAppear { grownAt = Date() }
-    }
-
-    private func slider(_ title: String, value: Binding<Double>, range: ClosedRange<Double>, step: Double? = nil, text: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack {
-                Text(title).font(.footnote).foregroundStyle(Palette.foam)
-                Spacer()
-                Text(text).font(.system(.footnote, design: .monospaced)).foregroundStyle(Palette.mist)
-            }
-            if let st = step { Slider(value: value, in: range, step: st).tint(Palette.teal) }
-            else { Slider(value: value, in: range).tint(Palette.teal) }
-        }
-    }
-}

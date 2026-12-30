@@ -116,7 +116,7 @@ struct Level: Identifiable, Equatable {
         case .blossom: return "The cherry is in bloom"
         case .seasons: return "Autumn fire"
         case .roots: return "Light from root to crown"
-        case .comets: return "Through the light"
+        case .dive: return "Through the light"
         case .fade: return "A quiet mind"
         case .finale: return "All the way in"
         }
@@ -128,7 +128,7 @@ struct Level: Identifiable, Equatable {
 /// What each level plays. Within a theme, each is its own game.
 enum Game: String {
     // First Light, Deeper and The Void: the tunnel
-    case plain, soften, returns, glide, orbs, spiral, prism, still, constellation, comets, fade, finale
+    case plain, soften, returns, glide, orbs, spiral, prism, still, constellation, dive, fade, finale
     // Energy Centers
     case rise, climb, call
     // Skyward
@@ -255,8 +255,8 @@ enum Levels {
 
         // The Void
         Level(n: 31, chapter: 6, name: "Deep Field", mode: .tunnel, minutes: 5, fill: 240, hold: 75, share: 0.85,
-              intro: "Comets cross the deep. Follow each one with your eyes and catch it before it's gone.", orbs: 8, world: 8,
-              key: "deepField", game: .comets),
+              intro: "Let go and fall. Each moment of calm focus carries you deeper, past stars and clouds of light, toward the light far below.", world: 8,
+              key: "deepField", game: .dive),
         Level(n: 32, chapter: 6, name: "Quiet Mind", mode: .tunnel, minutes: 6, fill: 300, hold: 120, share: 0.85,
               intro: "No ring, no numbers. As your mind quiets, the light dims to a single point. Rest there until it's done.", hidden: true, world: 9,
               key: "quietMind", game: .fade),

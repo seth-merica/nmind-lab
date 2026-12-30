@@ -143,7 +143,7 @@ final class PlayScene {
     private var startT = 0.0
 
     private struct Thing {
-        enum Kind { case lantern, gate, orb, obstacle, star, comet, mote }
+        enum Kind { case lantern, gate, orb, obstacle, star, mote }
         let kind: Kind
         var x: Double, y: Double
         let born: Double
@@ -204,6 +204,8 @@ final class PlayScene {
         leadX = 0.62; leadY = 0.4; near = false; breeze = 0; leadDrop = 0
         beads = 0; petalsOpen = 0; petalProg = 0; motesIn = 0; waves = []; nextWave = 2; twinA = 0
         things = []
+        dust = []; clouds = []; fall = 0; diving = run?.level.game == .dive
+        inflow = []; inflowAt = -1; gathered = 0
         charge = 0; size = 0; sizeShown = 0; restUntil = 0; burstAt = -100; sparks = []
         cx = 0.5; cy = Engine.homeY
         var g = Engine.Guide()
@@ -216,7 +218,10 @@ final class PlayScene {
                 holdYSent = PlayScene.groundY(run?.level.place)
             case .tunnel:
                 switch lv.game {
-                case .orbs, .comets, .constellation, .call: g.eyesLead = true
+                case .orbs, .constellation, .call: g.eyesLead = true
+                case .dive:
+                    // no steering: the light far below stays where it is and you fall toward it
+                    g.holdHome = true; g.holdX = 0.5; g.holdY = Engine.homeY; g.wander = 0
                 case .rise, .climb:
                     g.holdHome = true; g.holdX = 0.5; g.holdY = PlayScene.centerY[0]
                     guideY = PlayScene.centerY[0]
@@ -313,6 +318,7 @@ final class PlayScene {
         if mode == .balloon { balloonWorld(&ctx, size: size, run: run) }
         if mode == .heart { heartGlow(&ctx, size: size, run: run) }
         if mode == .tree { treeBack(&ctx, size: size) }
+        if mode == .tunnel && run?.level.game == .dive { diveBack(&ctx, size: size, run: run) }
         // the scene is at its brightest and richest at full focus and softens as focus slips
         if mode != .tunnel {
             let veil = 0.32 * (1 - meterShown)
@@ -386,10 +392,14 @@ final class PlayScene {
         }
     }
 
-    private func caption(_ ctx: inout GraphicsContext, size: CGSize, _ s: String) {
+    private func caption(_ ctx: inout GraphicsContext, size: CGSize, _ s: String, at fixedY: Double? = nil) {
         guard !s.isEmpty else { return }
         var g = ctx
         g.opacity = 0.85
+        if let fy = fixedY {
+            g.draw(Text(s).font(.footnote.weight(.medium)).foregroundColor(Palette.foam), at: CGPoint(x: size.width / 2, y: size.height * fy))
+            return
+        }
         // above the target, unless the target is up there too; then just below it
         var y = 0.2
         if abs(targetY - y) < reach + 0.05 { y = targetY + reach + 0.055 }
@@ -400,7 +410,7 @@ final class PlayScene {
 
     private func levelCaption(_ run: LevelRun?, fallback: String) -> String {
         guard let r = run else { return fallback }
-        if r.won { return "Game complete" }
+        if r.won { return r.level.finish }
         if r.level.hidden { return r.level.name }
         return fallback
     }
@@ -441,8 +451,10 @@ final class PlayScene {
         case .fade:
             let want = green ? 0.82 : (reading && F > 0.5 ? 0.55 : 0.2)
             dark += (want - dark) * min(1, dt / 6)
-        case .orbs, .comets:
-            stepOrbs(r, comets: lv.game == .comets, dt: dt, w: w, h: h, m: m)
+        case .orbs:
+            stepOrbs(r, dt: dt, w: w, h: h, m: m)
+        case .dive:
+            stepDive(r, dt: dt)
         case .constellation:
             guard !r.won else { return }
             if !things.contains(where: { $0.kind == .star && $0.state == 0 }) && starsLit.count < 8 && readingTime > 3 {
@@ -523,42 +535,21 @@ final class PlayScene {
         }
     }
 
-    /// Lights coming up the tunnel to gather with your eyes; comets cross the screen instead.
-    private func stepOrbs(_ r: LevelRun, comets: Bool, dt: Double, w: Double, h: Double, m: Double) {
+    /// Lights coming up the tunnel to gather with your eyes.
+    private func stepOrbs(_ r: LevelRun, dt: Double, w: Double, h: Double, m: Double) {
         guard !r.won else { return }
         let n = r.level.orbs
         let every = r.level.fill * 0.7 / Double(n)
         if spawnedOrbs < n && readingTime > 10 + Double(spawnedOrbs) * every {
             spawnedOrbs += 1
-            if comets {
-                // in from one side, slowly across and a little up or down
-                let left = Bool.random()
-                let y0 = Double.random(in: 0.2...0.66)
-                var c = Thing(kind: .comet, x: left ? -0.05 : 1.05, y: y0, born: t, seed: Double.random(in: 0...1))
-                c.vx = (left ? 1 : -1) * Double.random(in: 0.09...0.13)
-                c.vy = Double.random(in: -0.03...0.03)
-                things.append(c)
-            } else {
-                var x = 0.5, y = 0.4
-                for _ in 0..<8 {
-                    x = Double.random(in: 0.18...0.82); y = Double.random(in: 0.2...0.66)
-                    if hypot(x - cx, (y - cy) * 2) > 0.3 { break }
-                }
-                things.append(Thing(kind: .orb, x: x, y: y, born: t, seed: Double.random(in: 0...1)))
+            var x = 0.5, y = 0.4
+            for _ in 0..<8 {
+                x = Double.random(in: 0.18...0.82); y = Double.random(in: 0.2...0.66)
+                if hypot(x - cx, (y - cy) * 2) > 0.3 { break }
             }
+            things.append(Thing(kind: .orb, x: x, y: y, born: t, seed: Double.random(in: 0...1)))
         }
-        for i in things.indices where (things[i].kind == .orb || things[i].kind == .comet) && things[i].state == 0 {
-            if things[i].kind == .comet {
-                things[i].x += things[i].vx * dt
-                things[i].y += things[i].vy * dt
-                let d = hypot((things[i].x - cx) * w, (things[i].y - cy) * h)
-                if t - things[i].born > 0.8 && d < 0.075 * m {
-                    gather(i, r, w: w, h: h)
-                } else if things[i].x < -0.12 || things[i].x > 1.12 {
-                    things[i].state = 2; things[i].doneAt = t; r.missed += 1
-                }
-                continue
-            }
+        for i in things.indices where things[i].kind == .orb && things[i].state == 0 {
             let a = (t - things[i].born) / 6
             let rad = m * (0.012 + 0.07 * a * a)
             let d = hypot((things[i].x - cx) * w, (things[i].y - cy) * h)
@@ -568,6 +559,81 @@ final class PlayScene {
                 things[i].state = 2; things[i].doneAt = t
                 r.missed += 1
             }
+        }
+    }
+
+    // MARK: Deep Field, a fall into open space
+
+    private struct Mote3D { var x: Double, y: Double, z: Double, seed: Double }
+    private var dust: [Mote3D] = []
+    private var clouds: [Mote3D] = []
+    /// how fast you fall now, in depth units a second
+    private var fall = 0.0
+    /// true while Deep Field plays, so the tunnel stays far back behind the open space
+    private(set) var diving = false
+
+    private static func newMote(far: Double, near: Double, spread: Double) -> Mote3D {
+        // never straight down the middle, so nothing flies through the light you look at
+        let a = Double.random(in: 0..<(2 * Double.pi)), rr = spread * sqrt(Double.random(in: 0.02...1))
+        return Mote3D(x: cos(a) * rr, y: sin(a) * rr, z: Double.random(in: near...far), seed: Double.random(in: 0...1))
+    }
+
+    /// Calm focus carries you down; when it slips you drift. Nothing to catch and nothing to steer.
+    private func stepDive(_ r: LevelRun, dt: Double) {
+        if dust.isEmpty {
+            dust = (0..<(reduceMotion ? 160 : 320)).map { _ in PlayScene.newMote(far: 1, near: 0.05, spread: 1.2) }
+            clouds = (0..<6).map { _ in PlayScene.newMote(far: 1.8, near: 0.4, spread: 0.9) }
+        }
+        // after the finish the fall slows to a stop with the settle; the cap keeps stars passing gently
+        let want = r.won ? 0 : 0.04 + 0.42 * meterShown * (0.6 + 0.4 * r.progress)
+        fall += (want * (reduceMotion ? 0.35 : 1) - fall) * min(1, dt / (r.won ? 2.5 : 0.8))
+        for i in dust.indices {
+            dust[i].z -= fall * dt
+            if dust[i].z < 0.04 { dust[i] = PlayScene.newMote(far: 1, near: 0.95, spread: 1.2) }
+        }
+        for i in clouds.indices {
+            clouds[i].z -= fall * 0.35 * dt
+            if clouds[i].z < 0.3 { clouds[i] = PlayScene.newMote(far: 1.8, near: 1.7, spread: 0.9) }
+        }
+    }
+
+    private func diveBack(_ ctx: inout GraphicsContext, size: CGSize, run: LevelRun?) {
+        guard let r = run else { return }
+        let w = Double(size.width), h = Double(size.height), m = min(w, h)
+        let c = CGPoint(x: cx * w, y: cy * h)
+        let vivid = 0.45 + 0.55 * meterShown
+        // deep space: the far tunnel shows only as a faint colour behind it
+        ctx.fill(Path(CGRect(origin: .zero, size: size)), with: .color(Color(red: 0.0, green: 0.0, blue: 0.02).opacity(0.55)))
+        // clouds of light, far and slow
+        let hues = [0.74, 0.52, 0.92, 0.62, 0.08, 0.80]
+        for (k, cloud) in clouds.enumerated() {
+            let p = CGPoint(x: Double(c.x) + cloud.x / cloud.z * m * 0.55, y: Double(c.y) + cloud.y / cloud.z * m * 0.55)
+            let rad = min(m * 1.4, m * 0.32 / cloud.z)
+            let fade = smooth((1.8 - cloud.z) / 0.5) * smooth((cloud.z - 0.3) / 0.4)
+            let col = Color(hue: hues[k % hues.count], saturation: 0.6, brightness: 0.9)
+            ctx.fill(Path(ellipseIn: CGRect(x: Double(p.x) - rad, y: Double(p.y) - rad, width: rad * 2, height: rad * 2)),
+                     with: .radialGradient(Gradient(colors: [col.opacity(0.24 * fade * vivid), col.opacity(0.07 * fade * vivid), .clear]),
+                                           center: p, startRadius: 0, endRadius: rad))
+        }
+        // the light far below: it grows as you go deeper
+        let lr = m * (0.03 + 0.09 * smooth(r.progress))
+        ctx.fill(Path(ellipseIn: CGRect(x: Double(c.x) - lr * 3, y: Double(c.y) - lr * 3, width: lr * 6, height: lr * 6)),
+                 with: .radialGradient(Gradient(colors: [Color.white.opacity(0.55 * vivid), Color(red: 0.75, green: 0.85, blue: 1).opacity(0.22 * vivid), .clear]),
+                                       center: c, startRadius: 0, endRadius: lr * 3))
+        // stars passing as you fall, each with a short trail along its path
+        for d in dust {
+            let k = m * 0.5
+            let p = CGPoint(x: Double(c.x) + d.x / d.z * k, y: Double(c.y) + d.y / d.z * k)
+            guard p.x > -20 && p.x < size.width + 20 && p.y > -20 && p.y < size.height + 20 else { continue }
+            let z0 = d.z + min(0.08, fall * 0.07)
+            let q = CGPoint(x: Double(c.x) + d.x / z0 * k, y: Double(c.y) + d.y / z0 * k)
+            let near = 1 - d.z
+            let a = smooth(near / 0.35) * (0.35 + 0.65 * vivid)
+            let rad = min(2.4, 0.5 + 0.1 / d.z)
+            let col = Color(hue: 0.55 + 0.15 * d.seed, saturation: 0.15 + 0.2 * d.seed, brightness: 1)
+            var trail = Path(); trail.move(to: q); trail.addLine(to: p)
+            ctx.stroke(trail, with: .color(col.opacity(0.6 * a)), lineWidth: rad)
+            ctx.fill(Path(ellipseIn: CGRect(x: Double(p.x) - rad, y: Double(p.y) - rad, width: rad * 2, height: rad * 2)), with: .color(col.opacity(a)))
         }
     }
 
@@ -589,27 +655,10 @@ final class PlayScene {
         }
         if [.rise, .climb, .call].contains(game) { centers(&ctx, w: w, h: h, m: m, run: run) }
         if game == .constellation { constellation(&ctx, w: w, h: h, m: m) }
-        // lights coming up the tunnel, and comets
-        for o in things where o.kind == .orb || o.kind == .comet {
+        // lights coming up the tunnel
+        for o in things where o.kind == .orb {
             let p = CGPoint(x: o.x * w, y: o.y * h)
             let hue = Color(hue: frac(0.12 + o.seed * 0.5), saturation: 0.55, brightness: 1)
-            if o.kind == .comet {
-                let fade = o.state == 0 ? smooth((t - o.born) / 0.6) : max(0, 1 - (t - o.doneAt) / 0.5)
-                guard fade > 0.01 else { continue }
-                let rad = m * 0.022 * (o.state == 1 ? 1 + 2 * (t - o.doneAt) : 1)
-                var tail = Path()
-                let tx = Double(p.x) - o.vx * w * 1.6, ty = Double(p.y) - o.vy * h * 1.6
-                tail.move(to: CGPoint(x: Double(p.x), y: Double(p.y) - rad * 0.6))
-                tail.addLine(to: CGPoint(x: tx, y: ty))
-                tail.addLine(to: CGPoint(x: Double(p.x), y: Double(p.y) + rad * 0.6))
-                tail.closeSubpath()
-                ctx.fill(tail, with: .linearGradient(Gradient(colors: [hue.opacity(0.6 * fade), hue.opacity(0)]),
-                                                     startPoint: p, endPoint: CGPoint(x: tx, y: ty)))
-                ctx.fill(Path(ellipseIn: CGRect(x: Double(p.x) - rad * 2, y: Double(p.y) - rad * 2, width: rad * 4, height: rad * 4)),
-                         with: .radialGradient(Gradient(colors: [Color.white.opacity(0.95 * fade), hue.opacity(0.6 * fade), hue.opacity(0)]),
-                                               center: p, startRadius: 0, endRadius: rad * 2))
-                continue
-            }
             let a = (t - o.born) / 6
             let fade = o.state == 0 ? smooth(a / 0.2) * (a > 1 ? max(0, 1 - (a - 1) / 0.15) : 1) : max(0, 1 - (t - o.doneAt) / 0.5)
             guard fade > 0.01 else { continue }
@@ -636,7 +685,6 @@ final class PlayScene {
         var s = ""
         switch game {
         case .orbs: s = "Lights \(r.collected) of \(r.level.orbs)"
-        case .comets: s = "Comets \(r.collected) of \(r.level.orbs)"
         case .returns: if r.returns > 0 { s = r.returns == 1 ? "1 return" : "\(r.returns) returns" }
         case .soften: s = melt < 0.98 ? "Soften your face to melt the frost" : "The frost is gone"
         case .constellation: s = starsLit.count < 8 ? "Star \(starsLit.count + 1) of 8 · look at it and hold calm" : "The constellation is complete"
@@ -904,7 +952,7 @@ final class PlayScene {
                 }
             case .obstacle:
                 if inX(things[i].x) < -0.25 { things[i].state = 2; things[i].doneAt = t }
-            case .orb, .star, .comet, .mote: break
+            case .orb, .star, .mote: break
             }
         }
 
@@ -1297,6 +1345,8 @@ final class PlayScene {
         switch game {
         case .breathe: size = (0.45 + 0.5 * breath) * (0.55 + 0.45 * charge) * (0.5 + 0.5 * depthShown)
         case .gather: size = 0.35 + 0.65 * depthShown * (0.5 + 0.5 * charge)
+        // Ember: the heart takes shape from the energy drawn in, small at first and full when charged
+        case .ember: size = depthShown * (0.2 + 0.8 * charge)
         default: size = depthShown * (0.55 + 0.45 * charge)
         }
         if game == .ember || game == .twin { full = full && size >= 0.985 } else { full = full && depthShown > 0.45 }
@@ -1321,10 +1371,73 @@ final class PlayScene {
     private var heartSize = CGSize(width: 390, height: 844)
     private var ringR = 100.0
 
+    // Ember: energy streaming in from beyond every edge of the screen to the heart
+    private struct Inflow { var a: Double, r0: Double, u: Double, seed: Double }
+    private var inflow: [Inflow] = []
+    private var inflowAt = -1.0
+    /// the energy that has arrived and gathered at the heart, 0 to 1
+    private var gathered = 0.0
+
+    private func stepInflow(dt: Double, w: Double, h: Double, won: Bool) {
+        let far = hypot(w, h) * 0.5
+        if inflow.isEmpty {
+            inflow = (0..<(reduceMotion ? 110 : 240)).map { i in
+                Inflow(a: Double(i) * 2.399963, r0: far * (1.08 + 0.6 * frac(Double(i) * 0.618)), u: frac(Double(i) * 0.7548), seed: frac(Double(i) * 0.37))
+            }
+        }
+        // deeper focus draws it in faster; with focus gone it barely drifts
+        let pull = (0.05 + 0.40 * depthShown) * (reduceMotion ? 0.5 : 1)
+        var arrived = 0
+        for i in inflow.indices {
+            inflow[i].u += dt * pull * (0.7 + 0.6 * inflow[i].seed)
+            if inflow[i].u >= 1 {
+                arrived += 1
+                if won { inflow[i].u = 1; continue }
+                inflow[i].u -= 1
+                inflow[i].a += 2.399963 * 3
+                inflow[i].r0 = far * (1.08 + 0.6 * frac(inflow[i].r0 * 0.013 + inflow[i].seed))
+            }
+        }
+        gathered = cl(gathered + Double(arrived) * 0.0015 - dt * 0.06 * (1 - depthShown))
+    }
+
+    private func drawInflow(_ ctx: inout GraphicsContext, c: CGPoint, m: Double) {
+        let cxp = Double(c.x), cyp = Double(c.y)
+        let warm = Color(red: 1, green: 0.88, blue: 0.72), rose = Color(red: 1, green: 0.55, blue: 0.62), jade = Color(red: 0.45, green: 0.95, blue: 0.70)
+        let bright = 0.35 + 0.65 * meterShown
+        for f in inflow where f.u < 1 {
+            // a long, gentle spiral in from off screen, quickening as it nears the heart
+            let k = pow(1 - f.u, 1.5)
+            let rr = f.r0 * k + m * 0.02
+            let ang = f.a + 1.6 * f.u
+            let p = CGPoint(x: cxp + cos(ang) * rr, y: cyp + sin(ang) * rr)
+            let k2 = pow(max(0, 1 - f.u + 0.035), 1.5)
+            let rr2 = f.r0 * k2 + m * 0.02, ang2 = f.a + 1.6 * (f.u - 0.035)
+            let q = CGPoint(x: cxp + cos(ang2) * rr2, y: cyp + sin(ang2) * rr2)
+            let a = bright * smooth(f.u / 0.15) * (0.4 + 0.6 * f.u)
+            let col = f.seed < 0.5 ? warm : (f.seed < 0.8 ? rose : jade)
+            var trail = Path(); trail.move(to: q); trail.addLine(to: p)
+            ctx.stroke(trail, with: .color(col.opacity(0.45 * a)), style: StrokeStyle(lineWidth: 1.6 + 1.4 * f.u, lineCap: .round))
+            let ms = 1.2 + 2.0 * f.u
+            ctx.fill(Path(ellipseIn: CGRect(x: Double(p.x) - ms, y: Double(p.y) - ms, width: ms * 2, height: ms * 2)), with: .color(col.opacity(a)))
+        }
+        // the gathered energy, glowing where the heart forms
+        let gr = m * (0.05 + 0.12 * gathered) * (0.8 + 0.2 * meterShown)
+        ctx.fill(Path(ellipseIn: CGRect(x: cxp - gr, y: cyp - gr, width: gr * 2, height: gr * 2)),
+                 with: .radialGradient(Gradient(colors: [warm.opacity(0.55 * bright * (0.3 + 0.7 * gathered)), rose.opacity(0.18 * bright), .clear]),
+                                       center: c, startRadius: 0, endRadius: gr))
+    }
+
     private func heartGlow(_ ctx: inout GraphicsContext, size: CGSize, run: LevelRun?) {
         heartSize = size
         let w = Double(size.width), h = Double(size.height), m = min(w, h)
         let c = CGPoint(x: cx * w, y: cy * h)
+        if heartGame == .ember {
+            let dt = inflowAt < 0 ? 1.0 / 60 : min(0.1, max(0.001, t - inflowAt))
+            inflowAt = t
+            stepInflow(dt: dt, w: w, h: h, won: run?.won ?? false)
+            drawInflow(&ctx, c: c, m: m)
+        }
         // the heart's field: emerald round the outside, warm rose within
         ctx.fill(Path(CGRect(origin: .zero, size: size)),
                  with: .radialGradient(Gradient(colors: [Color(red: 0.95, green: 0.35, blue: 0.45).opacity(0.06 + 0.22 * sizeShown),
@@ -1527,7 +1640,7 @@ final class PlayScene {
     //     fire; its leaves tumble free into the first snow.
     //   Deep Roots, a Moreton Bay fig: the roots spread as you stay steady and send light up; at the
     //     release the light rises from the roots before the canopy bursts.
-    private let tree = FractalTree(TreeStyle.load())
+    private let tree = FractalTree(TreeStyle())
     private var treeT0 = 0.0, treeGrowShown = 0.0, treeWind = 0.4
     /// how far the tree has come, 0 to 1 (gather, seedling, growth), and the release's charge
     private var treeG = 0.0, treeGShown = 0.0, treeCharge = 0.0, treeLight = 0.0
@@ -1547,7 +1660,9 @@ final class PlayScene {
     private static let gatherEnd = 0.12, seedEnd = 0.20
 
     private func resetTree(_ lv: Level, _ g: inout Engine.Guide) {
-        tree.update(TreeStyle.load(), species: lv.game.treeSpecies)
+        tree.update(TreeStyle(), species: lv.game.treeSpecies)
+        // the crown stays below the text at the top of the screen
+        tree.topMargin = 0.24
         treeT0 = t; treeGrowShown = 0; treeWind = tree.style.wind
         treeG = 0; treeGShown = 0; treeCharge = 0; treeLight = 0; treeBurstAt = -100; treeBurstDone = false
         budsOpen = 0; budDwell = 0; fallers = []; rootPulses = []; nextPulse = t + 2; flyers = []; treeHoldSent = -1
@@ -1583,8 +1698,9 @@ final class PlayScene {
         let gp = treeGShown
         let grownT = cl((gp - PlayScene.seedEnd) / (1 - PlayScene.seedEnd - 0.12))
         let sproutT = cl((gp - PlayScene.gatherEnd) / (PlayScene.seedEnd - PlayScene.gatherEnd))
-        // the seedling comes up with its first few limbs; the rest grow with the tree
-        treeGrowShown = gp < PlayScene.gatherEnd ? 0 : full * (0.08 + 0.30 * sproutT + 0.62 * grownT)
+        // One continuous growth: the trunk lengthens, each fork sprouts once the limb below it has
+        // grown, and twigs and leaves come last, all while the whole tree slowly gains its size.
+        treeGrowShown = gp < PlayScene.gatherEnd ? 0 : full * (0.05 + 0.10 * sproutT + 0.85 * grownT)
 
         // wind: Still Wind blows when focus slips or you tense; elsewhere a gentle breeze
         let base = tree.style.wind
@@ -1694,8 +1810,7 @@ final class PlayScene {
             // full foliage: fuller clusters than the start screen's tree, the cherry fullest in bloom
             look.fullness = game == .blossom ? 1.4 : (game == .seedling ? 1.15 : 1.3)
             // a seedling is small; it reaches full size as it grows
-            let toFull = pow(smooth(cl((gp - 0.18) / 0.72)), 0.9)
-            look.size = 0.06 + 0.16 * sproutT + 0.78 * toFull
+            look.size = 0.14 + 0.10 * sproutT + 0.76 * pow(grownT, 0.8)
             switch game {
             case .seedling:
                 look.leafAmount = 1                                   // needles from the first sprout
@@ -1715,7 +1830,7 @@ final class PlayScene {
                 look.leafAmount = cl((grownT - 0.30) / 0.55)          // the canopy spreads in the middle of its growth
                 look.rootReach = 0.15 + 0.85 * grownT
             default:
-                look.leafAmount = grownT
+                look.leafAmount = 1                                   // leaves come with each twig as it grows
             }
             // after the release the crown has given its leaves away; the redwood and fig keep some
             if treeBurstDone {
@@ -1796,10 +1911,32 @@ final class PlayScene {
 
         // 4. the release: one soft swell of light, then the tree's own foliage flies out past you
         if treeBurstDone {
-            if flyers.isEmpty && since < 0.2 { launchFlyers(game: game, w: w, h: h) }
+            if flyers.isEmpty && since < 0.2 {
+                launchFlyers(game: game, w: w, h: h)
+                // the energy that filled the tree bursts from every branch end
+                let tips = tree.tips.filter { $0 < tree.ends.count }
+                if !tips.isEmpty {
+                    for k in stride(from: 0, to: tips.count, by: max(1, tips.count / 16)) {
+                        sparkBurst(at: tree.ends[tips[k]], count: reduceMotion ? 4 : 9, speed: 0.4, hearts: false)
+                    }
+                }
+            }
             drawRelease(&ctx, w: w, h: h, m: m, since: since, game: game)
         } else if treeCharge > 0.01 {
-            // the charge, as the crown's light gathering in
+            // the charge: energy rising through the tree, from the trunk out to every twig, in slow
+            // waves that quicken and brighten as deep focus fills it (each limb lights at most
+            // about one and a half times a second)
+            let gold = Color(red: 1, green: 0.88, blue: 0.55), white = Color(red: 1, green: 0.98, blue: 0.9)
+            for k in 0..<2 {
+                let wave = frac(t * (0.3 + 0.4 * treeCharge) + Double(k) * 0.5) * 1.3 - 0.15
+                var p = Path()
+                for l in tree.limbs where abs(l.depth - wave) < 0.1 {
+                    p.move(to: l.s); p.addQuadCurve(to: l.e, control: l.c)
+                }
+                ctx.stroke(p, with: .color(gold.opacity(0.22 * treeCharge)), style: StrokeStyle(lineWidth: 7, lineCap: .round))
+                ctx.stroke(p, with: .color(white.opacity(0.65 * treeCharge)), style: StrokeStyle(lineWidth: 1.8, lineCap: .round))
+            }
+            // and the crown's light gathering in
             let c = CGPoint(x: Double(foot.x), y: Double(foot.y) - tree.lastScale * 1.4)
             let rr = tree.lastScale * (1.2 + 0.6 * treeCharge)
             ctx.fill(Path(ellipseIn: CGRect(x: Double(c.x) - rr, y: Double(c.y) - rr, width: rr * 2, height: rr * 2)),
@@ -1810,9 +1947,20 @@ final class PlayScene {
         // the ring: on the light as it gathers and grows, or with your eyes for First Blossoms' buds
         let c = CGPoint(x: cx * w, y: cy * h)
         let budsPhase = game == .blossom && treeG >= 1 && budsOpen < buds.count && !won
+        // the energy the tree grows toward: a soft light in the crown to rest your eyes on, that
+        // swells slowly and burns brighter with focus
+        if gp >= PlayScene.gatherEnd && !treeBurstDone && !budsPhase {
+            let swell = 0.5 + 0.5 * sin(t * 2 * Double.pi / 5)
+            let er = m * (0.02 + 0.007 * swell) * (0.8 + 0.4 * meterShown)
+            let ea = 0.35 + 0.6 * meterShown
+            ctx.fill(Path(ellipseIn: CGRect(x: Double(c.x) - er * 3, y: Double(c.y) - er * 3, width: er * 6, height: er * 6)),
+                     with: .radialGradient(Gradient(colors: [Color(red: 1, green: 0.98, blue: 0.9).opacity(ea), Color(red: 1, green: 0.85, blue: 0.5).opacity(0.35 * ea), .clear]),
+                                           center: c, startRadius: 0, endRadius: er * 3))
+        }
         FocusColor.ring(&ctx, at: c, radius: m * (budsPhase ? 0.05 : 0.075), F: won ? 1 : live.F, fill: meterShown, glow: 0.04, progress: fillShown)
         guard let r = run else { return }
-        caption(&ctx, size: size, levelCaption(r, fallback: treeCaption(game: game, won: won)))
+        // above the crown, clear of everything that grows
+        caption(&ctx, size: size, levelCaption(r, fallback: treeCaption(game: game, won: won)), at: 0.125)
     }
 
     private func treeCaption(game: Game, won: Bool) -> String {

@@ -4,7 +4,7 @@ import SwiftUI
 /// Shown on screen so you can tell which build is on the phone. Kept here, not in the Xcode
 /// project file, so updates never touch the file that holds your signing settings.
 enum AppInfo {
-    static let version = "0.59"
+    static let version = "0.60"
 }
 
 enum Palette {
@@ -39,6 +39,8 @@ final class DrawState {
     private var bandMoved = Date.distantPast
     func band(running: Bool) -> (y: Double, dim: Bool) {
         guard running else { bandY = DrawState.bandLow; bandMoved = .distantPast; return (bandY, false) }
+        // in the Grove the text sits above the crown, where nothing grows
+        if mode == .tree { bandY = DrawState.bandTop; return (bandY, false) }
         // the balloon's reach already takes in its whole focus ring, so it needs less margin
         let balloon = mode == .balloon
         let ty = play.targetY, near = (balloon ? 0.035 : 0.075) + play.reach
@@ -88,7 +90,8 @@ final class DrawState {
         // in Balloon and Heart the void sits further back, behind the scene
         let back: Double
         switch mode {
-        case .tunnel: back = 1
+        // Deep Field leaves the tunnel far behind: open space with only a trace of its colour
+        case .tunnel: back = running && play.diving ? 0.22 : 1
         case .balloon: back = running ? 0.6 : 1
         case .heart: back = running ? 0.65 : 1
         case .tree: back = running ? 0.45 : 1

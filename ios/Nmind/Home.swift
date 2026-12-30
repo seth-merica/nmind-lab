@@ -33,8 +33,6 @@ struct HomeView: View {
 
             levelCard
 
-            if selected.mode == .tree { TreeShaper(species: selected.game.treeSpecies).id(selected.key) }
-
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
                     Text("LEVELS").font(.caption2.weight(.semibold)).tracking(1.2).foregroundStyle(Palette.mist)
