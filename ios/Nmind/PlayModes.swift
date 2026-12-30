@@ -139,7 +139,9 @@ final class PlayScene {
     private var gotLanterns = 0, gotGates = 0
     /// where the balloon is drawn: on the target, plus any push from bumping into something
     private var pushX = 0.0, pushY = 0.0, bx = 0.0, by = 0.0
-    private var popAt = -100.0, safeUntil = 0.0, lastBump = -100.0, holdYSent = -1.0
+    private var popAt = -100.0, safeUntil = 0.0, lastBump = -100.0, holdYSent = -1.0, holdXSent = -1.0
+    /// how high calm has carried the balloon, 0 low to 1 high
+    private var carryAlt = 0.0
     private var startT = 0.0
 
     private struct Thing {
@@ -196,7 +198,7 @@ final class PlayScene {
         speed = 0; dist = 0; scroll = 0; lean = 0; lastX = 0.5; gust = 0; flightP = 0; statueZone = nil; statueLift = 0
         aloftTime = 0; nextSpawn = 0; nextObstacle = 4; spawnedLanterns = 0; spawnedGates = 0; spawnedObstacles = 0
         gotLanterns = 0; gotGates = 0
-        pushX = 0; pushY = 0; popAt = -100; safeUntil = 0; lastBump = -100; holdYSent = -1
+        pushX = 0; pushY = 0; popAt = -100; safeUntil = 0; lastBump = -100; holdYSent = -1; holdXSent = -1; carryAlt = 0
         startT = t
         spawnedOrbs = 0; readingTime = 0
         melt = 0; starsLit = []; dwell = 0; dark = 0
@@ -837,8 +839,8 @@ final class PlayScene {
             }
             if lift >= 1 && liftShown > 0.97 {
                 aloft = true; liftedAt = t
-                var g = Engine.Guide(); g.eyesLead = true; g.wander = 0.5
-                engine.setGuide(g)
+                carryAlt = 0.4
+                holdXSent = -1; holdYSent = -1
                 Soundscape.shared.cleared()
                 field.bloom()
             }
@@ -846,6 +848,17 @@ final class PlayScene {
         } else {
             let want = reading ? cl((F - 0.45) / 0.4) + 0.4 * surge : 0
             speed += (want - speed) * min(1, dt / 0.9)
+            // Carried: nothing to steer. Calm focus lifts the balloon and carries it along the
+            // place; when focus slips it sinks gently. Your eyes rest on the burner, which the
+            // centre holds on, so the balloon and the ring move as one.
+            carryAlt += ((reading ? cl((F - 0.45) / 0.4) : 0) - carryAlt) * min(1, dt / 2.5)
+            let hx = 0.36 + 0.2 * smooth(run?.progress ?? 0)
+            let hy = mix(0.56, 0.30, carryAlt)
+            if abs(hx - holdXSent) > 0.002 || abs(hy - holdYSent) > 0.002 {
+                holdXSent = hx; holdYSent = hy
+                var g = Engine.Guide(); g.holdHome = true; g.holdX = hx; g.holdY = hy; g.wander = 0
+                engine.setGuide(g)
+            }
             dist += speed * dt * 25
             aloftTime += dt
             scroll += speed * dt
@@ -864,7 +877,8 @@ final class PlayScene {
         if aloft && (run?.level.wind ?? false) {
             let want = sin(aloftTime * 0.21) * (0.6 + 0.4 * sin(aloftTime * 0.09 + 1))
             breeze += (want - breeze) * min(1, dt / 2)
-            let force = breeze * (0.6 + 0.6 * gust)
+            // only tension stirs it: soft and still, the air goes calm
+            let force = breeze * (0.15 + 1.0 * gust)
             pushX += force * 0.25 * w * dt
             pushY += force * 0.06 * h * dt * sin(aloftTime * 0.5)
         }
@@ -877,13 +891,14 @@ final class PlayScene {
         let lv = r.level
         // Golden Hour: the lead balloon flies its own slow course; stay beside it
         if lv.game == .follow {
-            leadX = 0.60 + 0.14 * sin(aloftTime * 0.16)
-            leadY = 0.40 + 0.13 * sin(aloftTime * 0.23 + 0.7) + 0.04 * sin(aloftTime * 0.61)
+            // it flies just ahead at your height; calm closes the gap, a slip lets it pull away
+            leadX = min(0.86, cx + 0.32 - 0.20 * meterShown)
+            leadY = cy - 0.03 + 0.03 * sin(aloftTime * 0.23 + 0.7)
             // the lead balloon flies over a sacred landmark too, never in front of it
             let leadTop = statueZone.map { Double($0.minY) - 2.0 * R / h - 0.01 } ?? 1
             leadDrop += (max(0, leadY - leadTop) - leadDrop) * min(1, dt / 0.6)
             leadY -= leadDrop
-            near = hypot(leadX * w - bx, leadY * h - by) < 2.4 * R
+            near = hypot(leadX * w - bx, leadY * h - by) < 2.4 * R && meterShown > 0.55
             if near && reading { r.followSeconds += dt }
         }
         // lanterns and gates float in from ahead, spaced over the flight
@@ -902,8 +917,9 @@ final class PlayScene {
                 things.append(Thing(kind: .gate, x: inX(1.15), y: Double.random(in: min(0.28, top - 0.02)...top), born: t, seed: Double.random(in: 0...1)))
             } else {
                 spawnedLanterns += 1
-                let top = min(0.62, max(0.26, ceilY ?? 0.62))
-                things.append(Thing(kind: .lantern, x: inX(1.1), y: Double.random(in: min(0.22, top - 0.02)...top), born: t, seed: Double.random(in: 0...1)))
+                // at the height calm carries you, so a calm flight drifts through them
+                let top = min(0.40, max(0.26, ceilY ?? 0.40))
+                things.append(Thing(kind: .lantern, x: inX(1.1), y: Double.random(in: min(0.29, top - 0.02)...top), born: t, seed: Double.random(in: 0...1)))
             }
         }
         // obstacles, from the place: birds, kites or rock spires
@@ -1160,6 +1176,13 @@ final class PlayScene {
         let pt = t - popAt
         let appear = pt < 2.5 ? 0 : smooth((pt - 2.5) / 0.8)
         let c = CGPoint(x: bx, y: by + (aloft || liftShown > 0.05 ? sin(t * 0.9) * R * 0.04 : 0))
+        // Bayfront: a soft glow that widens and softens on a ten-second breath
+        if run?.level.game == .gates && aloft && !(run?.won ?? false) {
+            let br = R * (1.85 + 0.45 * breath)
+            ctx.fill(Path(ellipseIn: CGRect(x: Double(c.x) - br, y: Double(c.y) - br, width: br * 2, height: br * 2)),
+                     with: .radialGradient(Gradient(colors: [.clear, Color(red: 1, green: 0.85, blue: 0.7).opacity(0.10 + 0.14 * breath), .clear]),
+                                           center: c, startRadius: R * 1.4, endRadius: br))
+        }
         FocusColor.ring(&ctx, at: c, radius: R * 1.55, F: run?.won == true ? 1 : live.F, fill: meterShown, glow: 0.06, progress: fillShown)
         // every place's balloon is the real 3D one, lit to match the place's light
         let in3D = true
@@ -1182,7 +1205,7 @@ final class PlayScene {
         } else if !aloft {
             s = liftShown < 0.02 ? "Focus to heat the burner" : (heat > 0.5 ? "Rising · \(Int(liftShown * 100))%" : "Cooling · \(Int(liftShown * 100))%")
         } else if t - liftedAt < 3 {
-            s = "Lift-off! Look where you want to fly."
+            s = "Lift-off. Rest your eyes on the burner and let calm carry you."
         } else {
             s = String(format: "%.1f km", dist / 1000)
             if let r = run, r.level.collectibles > 0 {
@@ -1191,9 +1214,10 @@ final class PlayScene {
                 if r.level.gates > 0 { parts.append("Gates \(gotGates) of \(r.level.gates)") }
                 s = parts.joined(separator: " · ")
             }
-            if speed < 0.08 { s = "Hovering · " + s }
-            if run?.level.game == .follow { s = near ? "Beside the lead balloon" : "Catch up with the lead balloon" }
-            if run?.level.game == .wind && abs(breeze) > 0.3 { s = breeze > 0 ? "The breeze pushes you right · steer back" : "The breeze pushes you left · steer back" }
+            if speed < 0.08 { s = "Drifting · " + s }
+            if run?.level.game == .follow { s = near ? "Beside the lead balloon" : "Calm carries you up beside it" }
+            if run?.level.game == .wind && abs(breeze) * (0.15 + gust) > 0.3 { s = "The breeze stirs · soften and it settles" }
+            if run?.level.game == .gates { s = sin(t / 10 * 2 * Double.pi) > 0 ? "Breathe in" : "Breathe out" }
         }
         if t - startT < 5, let p = run?.level.place { s = p.name }
         caption(&ctx, size: size, levelCaption(run, fallback: s))
