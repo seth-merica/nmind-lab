@@ -76,8 +76,8 @@ struct Level: Identifiable, Equatable {
         switch game {
         case .constellation: return "Light all 8 stars"
         case .rise: return "Fill all eight centers"
-        case .climb: return "Raise the light to the eighth center"
-        case .call: return "Answer all eight centers"
+        case .climb: return "Light the whole column"
+        case .call: return "Steady all eight centers"
         case .blossom: return "Open 10 blossoms"
         default: return "Fill the ring"
         }
@@ -228,11 +228,11 @@ enum Levels {
         Level(n: 23, chapter: 4, name: "Rising", mode: .tunnel, minutes: 3, fill: 120, hold: 40, share: 0.8,
               intro: "Eight centers, from the base of the body to above the head. Breathe with the light: it rises from the base as you breathe in and settles as you breathe out. Calm focus fills each center, and the energy moves up to the next.",
               world: 11, key: "rising", game: .rise),
-        Level(n: 24, chapter: 4, name: "The Climb", mode: .tunnel, minutes: 3.5, fill: 150, hold: 45, share: 0.8,
-              intro: "The light climbs while you're in the green and slips back when you're not. Carry it all the way to the eighth center.",
+        Level(n: 24, chapter: 4, name: "Breath Wave", mode: .tunnel, minutes: 3.5, fill: 150, hold: 45, share: 0.8,
+              intro: "All eight centers glow faintly at once. Rest your eyes at the heart and breathe with the light: each in-breath sends a wave up the whole spine, and every calm breath leaves the column brighter.",
               world: 11, key: "climb", game: .climb),
-        Level(n: 25, chapter: 4, name: "Call and Answer", mode: .tunnel, minutes: 4, fill: 150, hold: 45, share: 0.8,
-              intro: "One center at a time glows and calls you, in no set order. Look at it and hold calm until it's full.",
+        Level(n: 25, chapter: 4, name: "Balance", mode: .tunnel, minutes: 4, fill: 150, hold: 45, share: 0.8,
+              intro: "The centers waver, out of balance. One at a time calls you; rest your eyes on it and breathe with it until it steadies. When all eight are steady they join into one still column.",
               world: 11, key: "callAnswer", game: .call),
 
         // Grove: the tree you shaped on the start screen

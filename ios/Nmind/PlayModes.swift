@@ -180,6 +180,8 @@ final class PlayScene {
 
     // heart
     private var beads = 0, petalsOpen = 0, petalProg = 0.0, motesIn = 0
+    /// Breath Wave: which ten-second breath this is, and the focus held through it
+    private var breathIdx = -1, breathSum = 0.0, breathN = 0.0
     private var waves: [Double] = []
     private var nextWave = 0.0, twinA = 0.0
     private var charge = 0.0, size = 0.0, sizeShown = 0.0
@@ -203,6 +205,7 @@ final class PlayScene {
         spawnedOrbs = 0; readingTime = 0
         melt = 0; starsLit = []; dwell = 0; dark = 0
         energy = 0; energyShown = 0; centerLit = 0; callIdx = 0; callFill = 0; guideY = -1
+        breathIdx = -1; breathSum = 0; breathN = 0
         leadX = 0.62; leadY = 0.4; near = false; breeze = 0; leadDrop = 0
         beads = 0; petalsOpen = 0; petalProg = 0; motesIn = 0; waves = []; nextWave = 2; twinA = 0
         things = []
@@ -501,24 +504,27 @@ final class PlayScene {
             energyShown += (energy - energyShown) * min(1, dt / 1.2)
             holdAt(engine, y: PlayScene.centerAt(energyShown))
         case .climb:
-            guard !r.won else { holdAt(engine, y: PlayScene.centerY[7]); return }
-            // seconds of green to carry the light up one center
-            let per = max(6, lv.fill / 7)
-            if reading {
-                if F >= 0.72 { energy += dt / per }
-                else if F >= 0.52 { energy += dt / (per * 3) }
-                else { energy -= dt / (per * 1.5) }
+            // Breath Wave: the eyes rest at the heart center while each guided breath sends one
+            // wave up the whole spine. A breath held in calm focus makes the column brighter.
+            holdAt(engine, y: PlayScene.centerY[3])
+            guard !r.won else { energyShown += (1 - energyShown) * min(1, dt / 1.5); return }
+            let idx = Int(floor(t / 10))
+            if breathIdx < 0 { breathIdx = idx }
+            breathSum += (reading ? meterShown : 0) * dt; breathN += dt
+            if idx != breathIdx {
+                let avg = breathN > 0 ? breathSum / breathN : 0
+                let waves = max(6, lv.fill / 20)
+                if avg >= 0.6 {
+                    energy = min(1, energy + 1 / waves)
+                    Soundscape.shared.steer()
+                    sparkBurst(at: CGPoint(x: 0.5 * w, y: PlayScene.centerY[7] * h), count: 18, speed: 0.25, hearts: false)
+                } else if avg < 0.35 {
+                    energy = max(0, energy - 0.5 / waves)
+                }
+                breathIdx = idx; breathSum = 0; breathN = 0
             }
-            energy = cl(energy, 0, 7)
-            let k = Int(floor(energy + 1e-6))
-            if k > centerLit {
-                centerLit = k
-                Soundscape.shared.steer()
-                sparkBurst(at: CGPoint(x: 0.5 * w, y: PlayScene.centerY[k] * h), count: 26, speed: 0.3, hearts: false)
-            }
-            energyShown += (energy - energyShown) * min(1, dt / 0.5)
-            r.custom = energy / 7
-            holdAt(engine, y: PlayScene.centerAt(energyShown))
+            energyShown += (energy - energyShown) * min(1, dt / 1.5)
+            r.custom = energy
         case .call:
             guard !r.won, callIdx < 8 else { return }
             let c = PlayScene.callOrder[callIdx]
@@ -693,8 +699,8 @@ final class PlayScene {
         case .rise:
             let n = min(8, centerLit + 1)
             s = r.won ? "All eight centers are full" : (sin(t / 10 * 2 * Double.pi) > 0 ? "Breathe in · up to center \(n)" : "Breathe out · it settles at center \(n)")
-        case .climb: s = "The light is at center \(Int(floor(energy + 1e-6)) + 1) of 8"
-        case .call: s = callIdx < 8 ? "Center \(PlayScene.callOrder[callIdx] + 1) is calling · \(callIdx) of 8 answered" : "All eight answered"
+        case .climb: s = r.won ? "The whole column is lit" : (sin(t / 10 * 2 * Double.pi) > 0 ? "Breathe in · the wave rises" : "Breathe out · let it settle")
+        case .call: s = callIdx < 8 ? "Center \(PlayScene.callOrder[callIdx] + 1) wavers · rest on it and breathe · \(callIdx) of 8 steady" : "All eight in balance"
         case .fade: s = ""
         default: break
         }
@@ -777,11 +783,19 @@ final class PlayScene {
             let p = r.won ? 8 : r.progress * 8
             for i in 0..<8 { lit[i] = cl(p - Double(i)) }
         case .climb:
-            for i in 0..<8 { lit[i] = cl(energyShown - Double(i) + 1) }
+            // all eight glow faintly together; each in-breath sends a wave up through them
+            let rising = sin(t / 10 * 2 * Double.pi) > 0
+            let front = breath * 7
+            for i in 0..<8 {
+                let wave = (0.3 + 0.5 * meterShown) * exp(-pow(Double(i) - front, 2) / 1.2) * (rising ? 1 : 0.45)
+                lit[i] = cl(0.12 + 0.75 * energyShown + wave)
+            }
             if r.won { lit = [Double](repeating: 1, count: 8) }
         case .call:
+            // out of balance: each center not yet steadied wavers slowly, at its own pace
+            for i in 0..<8 { lit[i] = 0.12 + 0.28 * (0.5 + 0.5 * sin(t * (0.45 + 0.07 * Double(i)) + Double(i) * 1.7)) }
             for k in 0..<min(callIdx, 8) { lit[PlayScene.callOrder[k]] = 1 }
-            if callIdx < 8 { calling = PlayScene.callOrder[callIdx]; lit[calling] = callFill }
+            if callIdx < 8 { calling = PlayScene.callOrder[callIdx]; lit[calling] = max(lit[calling], callFill) }
         default: break
         }
         for i in 0..<8 {
@@ -819,12 +833,13 @@ final class PlayScene {
                      with: .radialGradient(Gradient(colors: [Color.white.opacity(0.85 * a), PlayScene.centerColor(k, 0.5 * a), .clear]),
                                            center: CGPoint(x: x, y: yb), startRadius: 0, endRadius: br * 2))
         }
-        // the climb: the light itself, with a trail down to the base
-        if r.level.game == .climb {
-            let y = PlayScene.centerAt(energyShown) * h
-            ctx.fill(Path(CGRect(x: x - 3, y: y, width: 6, height: max(0, ys[0] - y))),
-                     with: .linearGradient(Gradient(colors: [Color.white.opacity(0.45), Color.white.opacity(0.05)]),
-                                           startPoint: CGPoint(x: x, y: y), endPoint: CGPoint(x: x, y: ys[0])))
+        // Breath Wave and Balance: the column of light from base to crown, brighter as it fills;
+        // Balance's column appears once all eight are steady
+        let column = r.level.game == .climb ? energyShown : (r.level.game == .call && (r.won || callIdx >= 8) ? 1 : 0)
+        if column > 0.01 {
+            ctx.fill(Path(CGRect(x: x - 3, y: ys[7], width: 6, height: max(0, ys[0] - ys[7]))),
+                     with: .linearGradient(Gradient(colors: [Color.white.opacity(0.10 + 0.45 * column), Color(red: 1, green: 0.85, blue: 0.6).opacity(0.08 + 0.3 * column)]),
+                                           startPoint: CGPoint(x: x, y: ys[7]), endPoint: CGPoint(x: x, y: ys[0])))
         }
     }
 
