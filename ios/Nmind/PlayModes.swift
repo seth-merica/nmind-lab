@@ -690,7 +690,9 @@ final class PlayScene {
         case .returns: if r.returns > 0 { s = r.returns == 1 ? "1 return" : "\(r.returns) returns" }
         case .soften: s = melt < 0.98 ? "Soften your face to melt the frost" : "The frost is gone"
         case .constellation: s = starsLit.count < 8 ? "Star \(starsLit.count + 1) of 8 · look at it and hold calm" : "The constellation is complete"
-        case .rise: s = r.won ? "All eight centers are full" : "Center \(min(8, centerLit + 1)) of 8"
+        case .rise:
+            let n = min(8, centerLit + 1)
+            s = r.won ? "All eight centers are full" : (sin(t / 10 * 2 * Double.pi) > 0 ? "Breathe in · up to center \(n)" : "Breathe out · it settles at center \(n)")
         case .climb: s = "The light is at center \(Int(floor(energy + 1e-6)) + 1) of 8"
         case .call: s = callIdx < 8 ? "Center \(PlayScene.callOrder[callIdx] + 1) is calling · \(callIdx) of 8 answered" : "All eight answered"
         case .fade: s = ""
@@ -800,6 +802,22 @@ final class PlayScene {
                 ctx.stroke(Path(ellipseIn: CGRect(x: x - base * 2.2, y: Double(p.y) - base * 2.2, width: base * 4.4, height: base * 4.4)),
                            with: .color(PlayScene.centerColor(i, 0.4 + 0.5 * pulse)), lineWidth: 2)
             }
+        }
+        // Rising, led by breath: on each in-breath a light rises from the base to the center
+        // you're filling, and on the out-breath it settles there (a ten-second breath, paced by
+        // the light, never measured)
+        if r.level.game == .rise && !r.won {
+            let k = min(7, centerLit)
+            let rising = sin(t / 10 * 2 * Double.pi) > 0
+            let yb = mix(ys[0], ys[k], breath)
+            let a = (0.25 + 0.6 * meterShown) * (rising ? 1 : 0.4 + 0.6 * breath)
+            ctx.fill(Path(CGRect(x: x - 2.5, y: yb, width: 5, height: max(0, ys[0] - yb))),
+                     with: .linearGradient(Gradient(colors: [PlayScene.centerColor(k, 0.4 * a), Color.white.opacity(0.03)]),
+                                           startPoint: CGPoint(x: x, y: yb), endPoint: CGPoint(x: x, y: ys[0])))
+            let br = m * 0.03
+            ctx.fill(Path(ellipseIn: CGRect(x: x - br * 2, y: yb - br * 2, width: br * 4, height: br * 4)),
+                     with: .radialGradient(Gradient(colors: [Color.white.opacity(0.85 * a), PlayScene.centerColor(k, 0.5 * a), .clear]),
+                                           center: CGPoint(x: x, y: yb), startRadius: 0, endRadius: br * 2))
         }
         // the climb: the light itself, with a trail down to the base
         if r.level.game == .climb {

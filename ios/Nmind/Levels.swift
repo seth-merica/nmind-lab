@@ -226,7 +226,7 @@ enum Levels {
 
         // Energy Centers: energy moves through the eight centers, from the base to above the head
         Level(n: 23, chapter: 4, name: "Rising", mode: .tunnel, minutes: 3, fill: 120, hold: 40, share: 0.8,
-              intro: "Eight centers, from the base of the body to above the head. Focus fills each one, and the energy moves up to the next.",
+              intro: "Eight centers, from the base of the body to above the head. Breathe with the light: it rises from the base as you breathe in and settles as you breathe out. Calm focus fills each center, and the energy moves up to the next.",
               world: 11, key: "rising", game: .rise),
         Level(n: 24, chapter: 4, name: "The Climb", mode: .tunnel, minutes: 3.5, fill: 150, hold: 45, share: 0.8,
               intro: "The light climbs while you're in the green and slips back when you're not. Carry it all the way to the eighth center.",
