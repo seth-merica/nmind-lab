@@ -53,8 +53,22 @@ enum FocusColor {
 
     /// The centre's ring in the focus colour, with an arc for `fill` (0 to 1). At 1 the arc closes
     /// into a whole circle.
+    /// `fill` is the live focus meter: a closed, full circle at full focus. `progress`, if given,
+    /// is a faint thin track just outside it for how far the game has come, until each game shows
+    /// that in its own scene.
     static func ring(_ ctx: inout GraphicsContext, at c: CGPoint, radius r: Double, F: Double, fill: Double,
-                     glow: Double = 0.1, width: Double = 4, showArc: Bool = true) {
+                     glow: Double = 0.1, width: Double = 4, showArc: Bool = true, progress: Double? = nil) {
+        if let pr = progress, pr > 0.002 {
+            let rr = r * 1.2
+            var track = Path()
+            let steps = 72, sweep = min(1, pr) * 2 * Double.pi
+            for i in 0...steps {
+                let a = -Double.pi / 2 + sweep * Double(i) / Double(steps)
+                let p = CGPoint(x: Double(c.x) + rr * cos(a), y: Double(c.y) + rr * sin(a))
+                if i == 0 { track.move(to: p) } else { track.addLine(to: p) }
+            }
+            ctx.stroke(track, with: .color(Color(red: 0.92, green: 0.9, blue: 1).opacity(0.38)), style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+        }
         let col = color(F)
         let box = CGRect(x: Double(c.x) - r, y: Double(c.y) - r, width: r * 2, height: r * 2)
         if glow > 0 {
@@ -94,6 +108,10 @@ final class PlayScene {
     /// where the thing you look at is drawn right now, and how far it reaches up and down from
     /// there, as fractions of the screen's height, so text can keep clear of it
     private(set) var targetY = Engine.homeY, reach = 0.06
+    /// the focus meter, 0 to 1, shown by the ring; the scene's intensity follows it
+    private(set) var meterShown = 0.0
+    /// when the game's finish began, while it plays and settles
+    private var finishAt: Double?
     private var last = 0.0
     private var wasRunning = false
     private(set) var t = 0.0
@@ -173,7 +191,7 @@ final class PlayScene {
     private var sparks: [Spark] = []
 
     private func reset(_ engine: Engine, run: LevelRun?) {
-        fillShown = 0; lastReturns = 0; wonSeen = false; wonT = -100; depthShown = 0
+        fillShown = 0; meterShown = 0; finishAt = nil; lastReturns = 0; wonSeen = false; wonT = -100; depthShown = 0
         heat = 0; lift = 0; liftShown = 0; aloft = false; liftedAt = -100
         speed = 0; dist = 0; scroll = 0; lean = 0; lastX = 0.5; gust = 0; flightP = 0; statueZone = nil; statueLift = 0
         aloftTime = 0; nextSpawn = 0; nextObstacle = 4; spawnedLanterns = 0; spawnedGates = 0; spawnedObstacles = 0
@@ -232,7 +250,12 @@ final class PlayScene {
         let F = live.F
         if reading { readingTime += dt }
 
-        // the ring's fill glides to the level's progress; at a win it closes all the way
+        // the ring is the focus meter: it glides with focus, full and closed at full focus, and
+        // everything else (light, color, motion, sound) rises and falls with it. At a win it closes.
+        let meterWant = (run?.won ?? false) ? 1 : (reading ? FocusColor.display(F) : 0)
+        meterShown += (meterWant - meterShown) * min(1, dt / 0.3)
+        if meterWant >= 1 && meterShown > 0.985 { meterShown = 1 }
+        // the game's progress, shown faintly outside the ring
         let want = run.map { $0.won ? 1 : $0.progress } ?? FocusColor.display(F)
         fillShown += (want - fillShown) * min(1, dt / (run == nil ? 0.25 : 0.6))
         if want >= 1 && fillShown > 0.985 { fillShown = 1 }
@@ -290,6 +313,37 @@ final class PlayScene {
         if mode == .balloon { balloonWorld(&ctx, size: size, run: run) }
         if mode == .heart { heartGlow(&ctx, size: size, run: run) }
         if mode == .tree { treeBack(&ctx, size: size) }
+        // the scene is at its brightest and richest at full focus and softens as focus slips
+        if mode != .tunnel {
+            let veil = 0.32 * (1 - meterShown)
+            if veil > 0.005 {
+                ctx.fill(Path(CGRect(origin: .zero, size: size)), with: .color(Color(red: 0.02, green: 0.02, blue: 0.06).opacity(veil)))
+            }
+        }
+    }
+
+    /// The finish every game shares, on top of its own: one slow swell of light from what you were
+    /// looking at, then the light settles to stillness. One swell, never a flash.
+    private func finishGlow(_ ctx: inout GraphicsContext, size: CGSize, run: LevelRun?) {
+        guard let r = run, r.won else { finishAt = nil; return }
+        if finishAt == nil { finishAt = t }
+        let e = t - (finishAt ?? t)
+        let w = Double(size.width), h = Double(size.height), m = min(w, h)
+        let c = r.level.mode == .balloon ? CGPoint(x: bx, y: by) : CGPoint(x: cx * w, y: cy * h)
+        // the swell rises over a second and a half and fades over two more
+        let swell = e < 1.5 ? smooth(e / 1.5) : max(0, 1 - (e - 1.5) / 2.0)
+        if swell > 0.01 {
+            let rad = m * (0.25 + 0.55 * smooth(min(1, e / 3)))
+            ctx.fill(Path(ellipseIn: CGRect(x: Double(c.x) - rad, y: Double(c.y) - rad, width: rad * 2, height: rad * 2)),
+                     with: .radialGradient(Gradient(colors: [Color(red: 1, green: 0.96, blue: 0.85).opacity(0.38 * swell), Color(red: 1, green: 0.9, blue: 0.7).opacity(0.12 * swell), .clear]),
+                                           center: c, startRadius: 0, endRadius: rad))
+        }
+        // then the stillness: the scene darkens softly toward the card
+        let climax = r.level.mode == .tree ? 4.8 : 3.2
+        let settle = smooth((e - climax) / Journey.settleLen)
+        if settle > 0.005 {
+            ctx.fill(Path(CGRect(origin: .zero, size: size)), with: .color(Color(red: 0.02, green: 0.02, blue: 0.06).opacity(0.55 * settle)))
+        }
     }
 
     /// What sits in front: the thing you look at, its ring, and a short caption.
@@ -319,6 +373,7 @@ final class PlayScene {
         case .tree: treeFront(&ctx, size: size, live: live, run: run)
         }
         drawSparks(&ctx)
+        finishGlow(&ctx, size: size, run: run)
         // the finish: one soft swell of light round the closed ring
         let wt = t - wonT
         if wt >= 0 && wt < 2.5 {
@@ -569,7 +624,7 @@ final class PlayScene {
             let small = [.rise, .climb, .call].contains(game)
             var g = ctx
             if game == .fade { g.opacity = max(0.08, 1 - dark * 1.1) }
-            FocusColor.ring(&g, at: c, radius: m * (small ? 0.065 : 0.1), F: run?.won == true ? 1 : live.F, fill: fillShown, showArc: !hidden)
+            FocusColor.ring(&g, at: c, radius: m * (small ? 0.065 : 0.1), F: run?.won == true ? 1 : live.F, fill: meterShown, progress: run == nil || hidden ? nil : fillShown)
             if game == .soften { frost(&ctx, at: c, radius: m * 0.1) }
             if live.steering || game == .fade {
                 let d = 7.0
@@ -1057,7 +1112,7 @@ final class PlayScene {
         let pt = t - popAt
         let appear = pt < 2.5 ? 0 : smooth((pt - 2.5) / 0.8)
         let c = CGPoint(x: bx, y: by + (aloft || liftShown > 0.05 ? sin(t * 0.9) * R * 0.04 : 0))
-        FocusColor.ring(&ctx, at: c, radius: R * 1.55, F: run?.won == true ? 1 : live.F, fill: fillShown, glow: 0.06)
+        FocusColor.ring(&ctx, at: c, radius: R * 1.55, F: run?.won == true ? 1 : live.F, fill: meterShown, glow: 0.06, progress: fillShown)
         // every place's balloon is the real 3D one, lit to match the place's light
         let in3D = true
         if !(run?.level.game == .follow && aloft) { Scene3D.shared.setLead(Balloon3DState()) }
@@ -1368,7 +1423,7 @@ final class PlayScene {
         let game = heartGame
         ringR = m * (game == .gather ? 0.17 : 0.27)
         let resting = t < restUntil
-        FocusColor.ring(&ctx, at: c, radius: ringR, F: run?.won == true ? 1 : live.F, fill: resting ? 0 : charge, glow: 0)
+        FocusColor.ring(&ctx, at: c, radius: ringR, F: run?.won == true ? 1 : live.F, fill: meterShown, glow: 0, progress: run?.progress)
 
         // Pulse: the eight beads on the ring, and the waves going out to them
         if game == .waves && !resting {
@@ -1755,7 +1810,7 @@ final class PlayScene {
         // the ring: on the light as it gathers and grows, or with your eyes for First Blossoms' buds
         let c = CGPoint(x: cx * w, y: cy * h)
         let budsPhase = game == .blossom && treeG >= 1 && budsOpen < buds.count && !won
-        FocusColor.ring(&ctx, at: c, radius: m * (budsPhase ? 0.05 : 0.075), F: won ? 1 : live.F, fill: fillShown, glow: 0.04)
+        FocusColor.ring(&ctx, at: c, radius: m * (budsPhase ? 0.05 : 0.075), F: won ? 1 : live.F, fill: meterShown, glow: 0.04, progress: fillShown)
         guard let r = run else { return }
         caption(&ctx, size: size, levelCaption(r, fallback: treeCaption(game: game, won: won)))
     }

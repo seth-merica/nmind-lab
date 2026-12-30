@@ -4,7 +4,7 @@ import SwiftUI
 /// Shown on screen so you can tell which build is on the phone. Kept here, not in the Xcode
 /// project file, so updates never touch the file that holds your signing settings.
 enum AppInfo {
-    static let version = "0.58"
+    static let version = "0.59"
 }
 
 enum Palette {
@@ -93,7 +93,9 @@ final class DrawState {
         case .heart: back = running ? 0.65 : 1
         case .tree: back = running ? 0.45 : 1
         }
-        alpha += (target.0 * dim * back - alpha) * e
+        // the void is brightest at full focus and dims as focus slips, with the ring
+        let focusK = running && !engine.calibrating ? 0.55 + 0.45 * play.meterShown : 1
+        alpha += (target.0 * dim * back * focusK - alpha) * e
         sat += (target.1 - sat) * e
         return field.update(date: date, live: live, running: running, alpha: alpha, sat: sat, reduce: reduce)
     }

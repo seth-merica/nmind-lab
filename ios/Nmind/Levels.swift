@@ -83,6 +83,45 @@ struct Level: Identifiable, Equatable {
         }
     }
     /// games whose progress the scene works out itself (it can fall back), not the ring's fill
+    /// What you achieved, said on the finish and the result card: the game's own goal, reached.
+    var finish: String {
+        switch game {
+        case .plain: return "The light is steady"
+        case .soften: return "The frost has melted"
+        case .returns: return "Every return gathered"
+        case .glide: return "The long glide is complete"
+        case .flight: return "Carried down the Big Sur coast"
+        case .gates: return "Across the bay at St. Pete"
+        case .lanterns: return "Every lantern lit"
+        case .wind: return "The breeze has settled"
+        case .follow: return "Side by side over Manila Bay"
+        case .night: return "The sun is up over Cappadocia"
+        case .horizon: return "Across Lake Tahoe"
+        case .ember: return "The heart center is lit"
+        case .waves: return "Eight beats, one heart"
+        case .petals: return "The lotus is open"
+        case .gather: return "Every light gathered"
+        case .twin: return "The two flames are one"
+        case .breathe: return "The heart is full of light"
+        case .orbs: return "Every light gathered"
+        case .spiral: return "The spiral is still"
+        case .prism: return "Pure light"
+        case .still: return "Still water"
+        case .constellation: return "The constellation is lit"
+        case .rise: return "Light above the crown"
+        case .climb: return "The whole column is lit"
+        case .call: return "All eight centers in balance"
+        case .seedling: return "The redwood burst into light"
+        case .stillwind: return "The dragon blood tree is full"
+        case .blossom: return "The cherry is in bloom"
+        case .seasons: return "Autumn fire"
+        case .roots: return "Light from root to crown"
+        case .comets: return "Through the light"
+        case .fade: return "A quiet mind"
+        case .finale: return "All the way in"
+        }
+    }
+
     var sceneProgress: Bool { [.constellation, .climb, .call].contains(game) || mode == .tree }
 }
 

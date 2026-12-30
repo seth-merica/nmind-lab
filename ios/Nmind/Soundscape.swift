@@ -382,7 +382,8 @@ final class Synth {
                 // the knock at the front of the beat is a short high tone now, where it was a burst of noise
                 let knock = sin(kickPh * 6) * exp(-kt / 0.008)
                 let kick = kenv * (ks + 0.7 * 2 * ks * kc + 0.45 * (3 * ks - 4 * ks * ks * ks) + 0.18 * knock)
-                let kickGain = (0.05 + 0.28 * f) * (0.35 + 0.65 * dr) + 0.22 * sg
+                // the heartbeat grows with focus: barely there when focus is low, deep and full at full focus
+                let kickGain = (0.03 + 0.40 * f * f) * (0.6 + 0.4 * dr) + 0.22 * sg
                 l += kick * kickGain; r += kick * kickGain
 
                 // The rush of travel, made only of tones (no noise, so it can never sound like static on a

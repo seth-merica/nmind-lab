@@ -103,6 +103,8 @@ final class Journey: ObservableObject {
     }
 
     private static let key = "nmind.record.v1"
+    /// seconds the light and sound take to settle into stillness after a game's finish
+    static let settleLen = 3.5
     private var wasRunning = false
     private var sessionSeconds = 0.0
     private var level = 0
@@ -205,12 +207,18 @@ final class Journey: ObservableObject {
                 Soundscape.shared.complete()
                 field.bloom()
                 field.reward(seconds: 8)
-                show(Banner(title: "Game \(r.level.n) complete", detail: "Let it settle for a moment.", tone: .reward), for: 4)
+                show(Banner(title: r.level.finish, detail: "Let it settle.", tone: .reward), for: 4)
             }
-            // the Grove's finish is longer: the tree bursts and its leaves fly past you
-            if r.won && clock - wonClock > (r.level.mode == .tree ? 4.8 : 3.2) {
-                engine.stop()
-                return
+            // after the finish (longer in the Grove, where the tree bursts and its leaves fly past
+            // you), light, color and sound settle into stillness, then the card comes
+            if r.won {
+                let climax = r.level.mode == .tree ? 4.8 : 3.2
+                let since = clock - wonClock
+                fade = since <= climax ? 1 : max(0, 1 - (since - climax) / Journey.settleLen)
+                if since > climax + Journey.settleLen {
+                    engine.stop()
+                    return
+                }
             }
             clockText = "Game \(r.level.n) · " + (r.level.hidden && !r.won ? r.level.name : "\(Int((r.progress * 100).rounded(.down)))%")
         }
@@ -218,7 +226,8 @@ final class Journey: ObservableObject {
         // dives: each one that starts gets its own rush of sound
         let live = engine.live
         if live.dives > divesSeen { divesSeen = live.dives; Soundscape.shared.dive() }
-        Soundscape.shared.update(focus: live.F, mellow: p.mellow, deep: VoidWorld.deep(field.Z),
+        // the score follows the focus meter: full focus is its fullest and deepest
+        Soundscape.shared.update(focus: reading ? FocusColor.display(live.F) : 0.15, mellow: p.mellow, deep: VoidWorld.deep(field.Z),
                                  reading: reading, fade: fade,
                                  drive: min(1, max(0, live.travel) / 0.5), surge: live.surge)
 

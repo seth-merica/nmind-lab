@@ -420,6 +420,13 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate {
         let o4 = simd_mul(R, SIMD4<Float>(mid.x, mid.y, mid.z, 1))
         let g4 = simd_mul(R, SIMD4<Float>(gdir.x, gdir.y, gdir.z, 0))
         var hit: SIMD2<Double>? = nil
+        // where the head alone points: the same ray with the eyes looking straight ahead in the head
+        let f4 = simd_mul(R, SIMD4<Float>(0, 0, 1, 0))
+        var headHit: SIMD2<Double>? = nil
+        if abs(f4.z) > 0.05 {
+            let kh = -o4.z / f4.z
+            if kh > 0 { headHit = SIMD2(Double(o4.x + kh * f4.x), Double(o4.y + kh * f4.y)) }
+        }
         var eyeDist = max(0.12, Double(simd_length(SIMD3<Float>(o4.x, o4.y, o4.z))))
         if abs(g4.z) > 0.05 {
             let k = -o4.z / g4.z
@@ -451,6 +458,15 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate {
         if let c = cal, let h = hit {
             let dl = eyeDist * (lidS - c.lidRef)
             hit = SIMD2(h.x - c.kDown * dl, h.y - c.kRight * dl)
+        }
+        // Eyes and head apart. The gains (calibrated or learned) describe the eyes only: ARKit
+        // reads the eyes' turn short, and the gains make up for it. The head's part of the gaze is
+        // geometry and needs no gain, so it is scaled by the gain here, which the steering then
+        // divides out again: a head turn moves the centre one to one, and when the eyes stay on the
+        // centre while the head turns (as they do), the two cancel and the centre stays put.
+        if let h = hit, let hh = headHit {
+            let gmNow = gazeMap
+            hit = SIMD2(h.x + (gmNow.b - 1) * hh.x, h.y + (gmNow.c - 1) * hh.y)
         }
         if !shut, let h = hit { lastHit = h }
 
@@ -514,10 +530,11 @@ final class Engine: NSObject, ObservableObject, ARSessionDelegate {
             // screen still lands low.
             let fx = 0.5 + Engine.softClip(mx / screenM.w, 0.42)
             let fy = Engine.homeY + Engine.softClip(my / screenM.h, my < 0 ? 0.34 : 0.46)
+            // How quickly the centre follows depends smoothly on how far away the look is: tiny
+            // differences (noise) ease it along over most of a second, a real look elsewhere glides
+            // there in about a tenth. No switch between two speeds, so no jolt where they meet.
             let dm = hypot((fx - steerX) * screenM.w, (fy - steerY) * screenM.h)
-            if dm > 0.008 { steerJump = true }
-            if steerJump && dm < 0.0025 { steerJump = false }
-            let tau = steerJump ? 0.09 : 0.9
+            let tau = 0.07 + 0.83 * exp(-dm / 0.003)
             let k = 1 - exp(-dt / tau)
             steerX += (fx - steerX) * k
             steerY += (fy - steerY) * k
