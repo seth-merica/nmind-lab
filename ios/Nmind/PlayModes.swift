@@ -233,8 +233,8 @@ final class PlayScene {
                 default: break
                 }
             case .heart:
-                g.wander = lv.game == .gather ? 0.4 : 0.3 * lv.wander
-                g.eyesLead = lv.game == .gather
+                // the heart stays at the center in every Heartbeat game; Open Heart barely moves
+                g.wander = lv.game == .gather ? 0 : 0.3 * lv.wander
             case .tree:
                 resetTree(lv, &g)
             }
@@ -371,7 +371,7 @@ final class PlayScene {
             // the whole balloon: the top of its focus ring down to the basket
             targetY = (by + 0.2 * R) / h; reach = 1.75 * R / h
         case .heart:
-            targetY = cy; reach = (heartGame == .gather ? 0.17 : 0.27) * m / h
+            targetY = cy; reach = 0.27 * m / h
         case .tunnel:
             targetY = cy; reach = ([.rise, .climb, .call].contains(run?.level.game ?? .plain) ? 0.065 : 0.1) * m / h
         case .tree:
@@ -1365,27 +1365,12 @@ final class PlayScene {
             charge = (Double(petalsOpen) + petalProg) / 8
             full = petalsOpen >= 8
         case .gather:
-            // up to two warm lights wait at a time, away from the heart
-            let active = things.filter { $0.kind == .mote && $0.state == 0 }.count
-            if active < 2 && motesIn + active < 6 {
-                var x = 0.5, y = 0.4
-                for _ in 0..<10 {
-                    x = Double.random(in: 0.18...0.82); y = Double.random(in: 0.2...0.68)
-                    if hypot(x - cx, (y - cy) * 1.6) > 0.28 { break }
-                }
-                things.append(Thing(kind: .mote, x: x, y: y, born: t, seed: Double.random(in: 0...1)))
-            }
-            for i in things.indices where things[i].kind == .mote && things[i].state == 0 {
-                let dx = (things[i].x - cx) * heartSize.width, dy = (things[i].y - cy) * heartSize.height
-                if hypot(dx, dy) < 0.09 * min(heartSize.width, heartSize.height) && depthShown > 0.45 && t - things[i].born > 0.6 {
-                    things[i].state = 1; things[i].doneAt = t
-                    motesIn += 1
-                    Soundscape.shared.steer()
-                    sparkBurst(at: CGPoint(x: things[i].x * heartSize.width, y: things[i].y * heartSize.height), count: 16, speed: 0.2, hearts: true)
-                }
-            }
-            charge = Double(motesIn) / 6
-            full = motesIn >= 6
+            // Open Heart: a soft, wide gaze. Warmth spreads out from the heart while you stay deep
+            // and soft, and draws back a little when focus slips
+            if depthShown > 0.55 { charge += dt / secs * (0.5 + depthShown) / 1.5 }
+            else if slipping { charge -= dt / (secs * 3) }
+            charge = cl(charge)
+            full = charge >= 1
         case .breathe:
             // a slow breath: five seconds in, five out
             if deep || depthShown > 0.55 { charge += dt / secs } else if slipping { charge -= dt / (secs * 3) }
@@ -1401,7 +1386,6 @@ final class PlayScene {
         // its size: how deep you are right now, times how much you've built
         switch game {
         case .breathe: size = (0.45 + 0.5 * breath) * (0.55 + 0.45 * charge) * (0.5 + 0.5 * depthShown)
-        case .gather: size = 0.35 + 0.65 * depthShown * (0.5 + 0.5 * charge)
         // Ember: the heart takes shape from the energy drawn in, small at first and full when charged
         case .ember: size = depthShown * (0.2 + 0.8 * charge)
         default: size = depthShown * (0.55 + 0.45 * charge)
@@ -1538,9 +1522,9 @@ final class PlayScene {
     }
 
     /// The living heart center at c, core radius r. `open` sets each of the eight petals, 0 to 1.
-    private func drawHeartCenter(_ ctx: inout GraphicsContext, c: CGPoint, r: Double, open: [Double], pulse: Double, strain: Double) {
+    private func drawHeartCenter(_ ctx: inout GraphicsContext, c: CGPoint, r: Double, open: [Double], pulse: Double, strain: Double, petals: Bool = true) {
         // the petals: an outer ring of eight in emerald and gold, an inner ring in rose, both turning slowly
-        for layer in 0..<2 {
+        for layer in 0..<(petals ? 2 : 0) {
             for k in 0..<8 {
                 let o = open[k]
                 let a = Double(k) / 8 * 2 * Double.pi + (layer == 0 ? 0.04 : -0.06) * t + (layer == 1 ? Double.pi / 8 : 0) - Double.pi / 2
@@ -1591,7 +1575,7 @@ final class PlayScene {
         let c = CGPoint(x: cx * w, y: cy * h)
         heartC = c
         let game = heartGame
-        ringR = m * (game == .gather ? 0.17 : 0.27)
+        ringR = m * 0.27
         let resting = t < restUntil
         FocusColor.ring(&ctx, at: c, radius: ringR, F: run?.won == true ? 1 : live.F, fill: meterShown, glow: 0, progress: run?.progress)
 
@@ -1612,16 +1596,18 @@ final class PlayScene {
                            with: .color(Color(red: 1, green: 0.8, blue: 0.75).opacity(0.45 * (1 - a * 0.6))), lineWidth: 2)
             }
         }
-        // Gather: the warm lights waiting
+        // Open Heart: warmth spreading out from the heart toward every edge of the screen
         if game == .gather {
-            for o in things where o.kind == .mote {
-                let fade = o.state == 0 ? smooth((t - o.born) / 0.6) : max(0, 1 - (t - o.doneAt) / 0.4)
-                guard fade > 0.01 else { continue }
-                let p = CGPoint(x: o.x * w + 5 * sin(t * 0.9 + o.seed * 7), y: o.y * h + 5 * cos(t * 0.7 + o.seed * 5))
-                let rr = m * 0.022
-                ctx.fill(Path(ellipseIn: CGRect(x: Double(p.x) - rr * 3, y: Double(p.y) - rr * 3, width: rr * 6, height: rr * 6)),
-                         with: .radialGradient(Gradient(colors: [Color(red: 1, green: 0.95, blue: 0.8).opacity(0.9 * fade), Color(red: 1, green: 0.6, blue: 0.5).opacity(0.35 * fade), .clear]),
-                                               center: p, startRadius: 0, endRadius: rr * 3))
+            let far = hypot(w, h) * 0.62
+            let wr = mix(m * 0.2, far, smooth(charge))
+            let wa = 0.12 + 0.22 * meterShown
+            ctx.fill(Path(CGRect(origin: .zero, size: size)),
+                     with: .radialGradient(Gradient(colors: [Color(red: 1, green: 0.78, blue: 0.62).opacity(wa), Color(red: 1, green: 0.55, blue: 0.55).opacity(wa * 0.55), .clear]),
+                                           center: c, startRadius: 0, endRadius: wr))
+            // the edge of the warmth, a soft ring moving outward
+            if charge < 0.995 {
+                ctx.stroke(Path(ellipseIn: CGRect(x: Double(c.x) - wr * 0.8, y: Double(c.y) - wr * 0.8, width: wr * 1.6, height: wr * 1.6)),
+                           with: .color(Color(red: 1, green: 0.85, blue: 0.7).opacity(0.10 * meterShown)), lineWidth: 10)
             }
         }
 
@@ -1630,29 +1616,63 @@ final class PlayScene {
             let s = sizeShown
             let pulse = beat < 0.1 ? beat / 0.1 : exp(-(beat - 0.1) * 6)
             let strain = s > 0.85 && charge > 0.9 ? (s - 0.85) / 0.15 : 0
-            let base = game == .gather ? m * (0.035 + 0.075 * s) : m * (0.05 + 0.15 * s)
+            let base = m * (0.05 + 0.15 * s)
             let r = base * (1 + 0.04 * pulse + strain * 0.012 * sin(t * 40)) * appear
             // how open each petal is
             var open = [Double](repeating: 0.25 + 0.75 * s, count: 8)
             if game == .petals {
                 for k in 0..<8 { open[k] = k < petalsOpen ? 1 : (k == petalsOpen ? smooth(petalProg) : 0.08) }
             }
-            // Twin Flame: the second flame, circling in as you build
+            // Twin Flame: two flames, one cool and one warm, spiralling slowly in from opposite
+            // sides as you build; you hold the center and let them come
             if game == .twin {
                 let orbit = ringR * 0.92 * (1 - charge)
-                let p = CGPoint(x: Double(c.x) + cos(twinA) * orbit, y: Double(c.y) + sin(twinA) * orbit * 0.9)
-                let fr = m * 0.05
-                ctx.fill(Path(ellipseIn: CGRect(x: Double(p.x) - fr * 2, y: Double(p.y) - fr * 2, width: fr * 4, height: fr * 4)),
-                         with: .radialGradient(Gradient(colors: [Color(red: 1, green: 0.95, blue: 0.85).opacity(0.9), Color(red: 0.4, green: 0.85, blue: 0.95).opacity(0.4), .clear]),
-                                               center: p, startRadius: 0, endRadius: fr * 2))
-                ctx.fill(heartPath(center: p, radius: fr * 0.6, soft: 0.35), with: .color(Color(red: 0.7, green: 0.92, blue: 1).opacity(0.85)))
+                let fr = m * 0.045
+                for k in 0..<2 {
+                    let ang = twinA + Double(k) * Double.pi
+                    let p = CGPoint(x: Double(c.x) + cos(ang) * orbit, y: Double(c.y) + sin(ang) * orbit * 0.9)
+                    let tint = k == 0 ? Color(red: 0.45, green: 0.85, blue: 1) : Color(red: 1, green: 0.75, blue: 0.4)
+                    // a short trail along its spiral
+                    var trail = Path()
+                    for j in 0...10 {
+                        let back = ang - Double(j) * 0.06
+                        let ob = orbit + Double(j) * ringR * 0.004
+                        let q = CGPoint(x: Double(c.x) + cos(back) * ob, y: Double(c.y) + sin(back) * ob * 0.9)
+                        if j == 0 { trail.move(to: q) } else { trail.addLine(to: q) }
+                    }
+                    ctx.stroke(trail, with: .color(tint.opacity(0.35)), style: StrokeStyle(lineWidth: fr * 0.5, lineCap: .round))
+                    ctx.fill(Path(ellipseIn: CGRect(x: Double(p.x) - fr * 2, y: Double(p.y) - fr * 2, width: fr * 4, height: fr * 4)),
+                             with: .radialGradient(Gradient(colors: [Color(red: 1, green: 0.97, blue: 0.9).opacity(0.9), tint.opacity(0.45), .clear]),
+                                                   center: p, startRadius: 0, endRadius: fr * 2))
+                }
+            }
+            // Heart of Light: rays of light around the heart that lengthen as you breathe in and as
+            // the heart fills; nine of them, a full ring at the end
+            if game == .breathe {
+                let rays = 9
+                for k in 0..<rays {
+                    let ang = Double(k) / Double(rays) * 2 * Double.pi - Double.pi / 2 + 0.03 * t
+                    let len = r * (1.3 + 1.6 * charge) * (0.75 + 0.25 * breath)
+                    let p0 = CGPoint(x: Double(c.x) + cos(ang) * r * 1.15, y: Double(c.y) + sin(ang) * r * 1.15)
+                    let p1 = CGPoint(x: Double(c.x) + cos(ang) * (r * 1.15 + len), y: Double(c.y) + sin(ang) * (r * 1.15 + len))
+                    var ray = Path(); ray.move(to: p0); ray.addLine(to: p1)
+                    ctx.stroke(ray, with: .linearGradient(Gradient(colors: [Color(red: 1, green: 0.9, blue: 0.6).opacity(0.25 + 0.45 * meterShown), .clear]),
+                                                          startPoint: p0, endPoint: p1), style: StrokeStyle(lineWidth: r * 0.12, lineCap: .round))
+                }
             }
             if game == .ember && Scene3D.heartMesh != nil {
                 // Ember's heart is the real 3D one
                 Scene3D.shared.setHeart(Heart3DState(on: true, x: Double(c.x), y: Double(c.y), r: r, depth: depthShown,
                                                      open: open, pulse: pulse, appear: appear))
             } else {
-                drawHeartCenter(&ctx, c: c, r: r, open: open, pulse: pulse, strain: strain)
+                // petals belong to Bloom alone, so each Heartbeat game has its own look; Bloom shows
+                // the painted lotus once its frames are in the app
+                if game == .petals, LotusArt.frames > 0 {
+                    LotusArt.draw(&ctx, at: c, size: r * 4.2, open: charge)
+                    drawHeartCenter(&ctx, c: c, r: r * 0.45, open: open, pulse: pulse, strain: strain, petals: false)
+                } else {
+                    drawHeartCenter(&ctx, c: c, r: r, open: open, pulse: pulse, strain: strain, petals: game == .petals)
+                }
             }
             burstR = r
         } else {
@@ -1669,7 +1689,7 @@ final class PlayScene {
             switch game {
             case .waves: s = of + "Beads \(beads) of 8 · be green as each wave lands"
             case .petals: s = of + "Petals \(petalsOpen) of 8"
-            case .gather: s = of + "Lights \(motesIn) of 6 · carry the heart to them"
+            case .gather: s = of + (charge < 0.03 ? "Soften your gaze to take in the whole screen" : "The warmth spreads · \(Int(charge * 100))%")
             case .twin: s = of + (charge > 0.9 ? "Nearly together" : "Draw the second flame in")
             case .breathe: s = of + (breath > 0.5 ? (sin(t / 10 * 2 * Double.pi) > 0 ? "Breathe in" : "Breathe out") : (sin(t / 10 * 2 * Double.pi) > 0 ? "Breathe in" : "Breathe out"))
             default:
@@ -2371,5 +2391,36 @@ final class PlayScene {
                                                center: p, startRadius: 0, endRadius: s.size))
             }
         }
+    }
+}
+
+
+/// Bloom's painted lotus: a bloom clip made into numbered frames (lotus_00, lotus_01 and on,
+/// on pure black). Until they're in the app, Bloom draws its own petals.
+enum LotusArt {
+    static let frames: Int = {
+        var n = 0
+        while n < 200, UIImage(named: String(format: "lotus_%02d", n)) != nil { n += 1 }
+        return n
+    }()
+    private static var cache: [Int: Image] = [:]
+    private static func image(_ i: Int) -> Image? {
+        if let im = cache[i] { return im }
+        guard let ui = UIImage(named: String(format: "lotus_%02d", i)) else { return nil }
+        let im = Image(uiImage: ui)
+        cache[i] = im
+        return im
+    }
+    /// Draws the lotus opened `open` of the way (0 bud, 1 fully open), blending between the two
+    /// nearest frames; its black falls away because it is added as light.
+    static func draw(_ ctx: inout GraphicsContext, at c: CGPoint, size: Double, open: Double) {
+        guard frames > 0 else { return }
+        let f = min(1, max(0, open)) * Double(frames - 1)
+        let i0 = Int(floor(f)), i1 = min(frames - 1, i0 + 1), k = f - Double(i0)
+        let rect = CGRect(x: Double(c.x) - size / 2, y: Double(c.y) - size / 2, width: size, height: size)
+        var g = ctx
+        g.blendMode = .plusLighter
+        if let a = image(i0) { g.opacity = 1 - k; g.draw(a, in: rect) }
+        if k > 0.01, let b = image(i1) { g.opacity = k; g.draw(b, in: rect) }
     }
 }

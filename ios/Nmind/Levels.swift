@@ -100,7 +100,7 @@ struct Level: Identifiable, Equatable {
         case .ember: return "The heart center is lit"
         case .waves: return "Eight beats, one heart"
         case .petals: return "The lotus is open"
-        case .gather: return "Every light gathered"
+        case .gather: return "Warmth to every edge"
         case .twin: return "The two flames are one"
         case .breathe: return "The heart is full of light"
         case .orbs: return "Every light gathered"
@@ -200,11 +200,11 @@ enum Levels {
         Level(n: 14, chapter: 2, name: "Bloom", mode: .heart, minutes: 2.5, fill: 0, hold: 30, share: 0.8,
               intro: "Eight petals wrap the heart. Hold steady and they open one at a time; a slip closes the one that's opening.",
               bursts: 2, heartSeconds: 34, key: "bloom", game: .petals),
-        Level(n: 15, chapter: 2, name: "Gather", mode: .heart, minutes: 3, fill: 0, hold: 30, share: 0.8,
-              intro: "The heart goes where you look. Warm lights drift in; carry the heart to each one while you stay calm.",
+        Level(n: 15, chapter: 2, name: "Open Heart", mode: .heart, minutes: 3, fill: 0, hold: 30, share: 0.8,
+              intro: "Soften your gaze until it takes in the whole screen. Stay soft and calm and warmth spreads out from the heart, until it reaches every edge.",
               bursts: 2, heartSeconds: 36, key: "openHeart", game: .gather),
         Level(n: 16, chapter: 2, name: "Twin Flame", mode: .heart, minutes: 3.5, fill: 0, hold: 45, share: 0.85,
-              intro: "A second flame circles your heart. Deep focus draws it in; when the two meet, they burst together.",
+              intro: "Two flames, one cool and one warm, circle your heart. Hold the center without following either; deep focus draws them in, and when they meet they burst together.",
               bursts: 2, heartSeconds: 38, key: "twinFlame", game: .twin),
         Level(n: 17, chapter: 2, name: "Heart of Light", mode: .heart, minutes: 4.5, fill: 0, hold: 60, share: 0.85,
               intro: "Breathe with the heart: in as it opens, out as it softens. Steady breath and calm focus fill it with light.",
